@@ -114,23 +114,47 @@ express.application.listen=function patchedPartnerAdminListen(...args){
       return res.json({success:true,partner:data});
     }));
 
-    this.post('/api/v1/partner-admin/:id/users',express.json(),(req,res)=>admin(req,res,async()=>{
+    this.post('/api/v1/partner-admin/:id/users',express.json(),(req,res)=>admin(req,res,async(ctx)=>{
       const partnerId=clean(req.params.id,80),partner=await getPartner(partnerId);
       if(!partner)return res.status(404).json({success:false,error:'PARTNER_NOT_FOUND',message:'Партнёр не найден.'});
-      const b=req.body||{},fullName=clean(b.full_name,200),email=clean(b.email,240).toLowerCase(),phone=clean(b.phone,80)||null,password=String(b.password||''),isAdmin=b.is_admin!==false;
+      const b=req.body||{},fullName=clean(b.full_name,200),login=typeof b.login==='string'?b.login.trim().toLowerCase():'',phone=clean(b.phone,80)||null,password=String(b.password||''),isAdmin=b.is_admin!==false;
+      if(login&&!ctx.roles.includes('ADMIN'))return res.status(403).json({success:false,error:'ADMIN_REQUIRED'});
+      if(login&&!/^[a-z][a-z0-9._-]{2,31}$/.test(login))return res.status(400).json({success:false,error:'INVALID_LOGIN'});
+      if(login&&password.length<10)return res.status(400).json({success:false,error:'PASSWORD_TOO_SHORT'});
+      const email=login?globalThis.crypto.randomUUID()+'@staff.a4print-hub.invalid':clean(b.email,240).toLowerCase();
+      if(login){
+        const {data:alias,error}=await service.from('auth_login_aliases').select('login').eq('login',login).maybeSingle();
+        if(error)throw error;
+        if(alias)return res.status(409).json({success:false,error:'LOGIN_TAKEN',message:'Этот логин уже занят.'});
+      }
       if(!fullName||!email||password.length<8)return res.status(400).json({success:false,error:'INVALID_USER_DATA',message:'Укажите имя, email и пароль не короче 8 символов.'});
       const {data:dup,error:dErr}=await service.from('partner_users').select('id').eq('email',email).maybeSingle();
       if(dErr)throw dErr;
       if(dup)return res.status(409).json({success:false,error:'EMAIL_ALREADY_REGISTERED',message:'Этот email уже используется в Partner CRM.'});
-      let authUserId=null;
+      let authUserId=null,profileId=null;
       try{
         const {data:authData,error:authError}=await service.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{full_name:fullName,partner_portal:true,partner_id:partnerId}});
         if(authError){const duplicate=/already|registered|exists|duplicate/i.test(String(authError.message||''));return res.status(duplicate?409:400).json({success:false,error:duplicate?'EMAIL_ALREADY_REGISTERED':'AUTH_CREATE_FAILED',message:duplicate?'Этот email уже зарегистрирован в системе.':authError.message})}
         authUserId=authData.user.id;
         const {data:user,error:userError}=await service.from('partner_users').insert({partner_id:partnerId,auth_user_id:authUserId,full_name:fullName,email,phone,is_admin:isAdmin,is_active:true}).select('id,partner_id,auth_user_id,full_name,email,phone,is_admin,is_active,created_at,updated_at').single();
         if(userError)throw userError;
-        return res.status(201).json({success:true,user});
-      }catch(error){if(authUserId){try{await service.auth.admin.deleteUser(authUserId)}catch{}}throw error}
+        profileId=user.id;
+        if(login){const {error}=await service.from('auth_login_aliases').insert({login,auth_user_id:authUserId,is_active:true});if(error)throw error;}
+        return res.status(201).json({success:true,user:{...user,login:login||null}});
+      }catch(error){if(profileId)await service.from('partner_users').delete().eq('id',profileId);if(authUserId){try{await service.auth.admin.deleteUser(authUserId)}catch{}}throw error}
+    }));
+
+    this.put('/api/v1/partner-admin/:partnerId/users/:userId/login',express.json(),(req,res)=>admin(req,res,async(ctx)=>{
+      if(!ctx.roles.includes('ADMIN'))return res.status(403).json({success:false,error:'ADMIN_REQUIRED'});
+      const {data:user,error}=await service.from('partner_users').select('auth_user_id').eq('id',req.params.userId).eq('partner_id',req.params.partnerId).maybeSingle();
+      if(error)throw error;
+      if(!user?.auth_user_id)return res.status(404).json({success:false,error:'PARTNER_USER_NOT_FOUND'});
+      const login=typeof req.body?.login==='string'?req.body.login.trim().toLowerCase():'';
+      if(!/^[a-z][a-z0-9._-]{2,31}$/.test(login)||typeof req.body?.is_active!=='boolean')return res.status(400).json({success:false,error:'INVALID_LOGIN'});
+      const result=await service.from('auth_login_aliases').upsert({login,auth_user_id:user.auth_user_id,is_active:req.body.is_active},{onConflict:'auth_user_id'}).select('login,is_active').single();
+      if(result.error?.code==='23505')return res.status(409).json({success:false,error:'LOGIN_TAKEN',message:'Этот логин уже занят.'});
+      if(result.error)throw result.error;
+      res.set('Cache-Control','no-store').json({success:true,alias:result.data});
     }));
 
     this.patch('/api/v1/partner-admin/:partnerId/users/:userId',express.json(),(req,res)=>admin(req,res,async()=>{
