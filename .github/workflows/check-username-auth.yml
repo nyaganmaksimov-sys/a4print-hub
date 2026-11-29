@@ -1,0 +1,51 @@
+name: Username authentication checks
+on:
+  push:
+    branches: [feature/username-auth]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check changed JavaScript sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in api/src/mobile-proxy.js api/src/gateway-users.js api/src/server.js api/src/partner-admin.js admin/login.js admin/employees.js admin/partner-card.js pos/login.js kassa/app.js mobile/app.js; do
+            node --input-type=module --check < "$file"
+          done
+      - name: Check inline partner login module
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          import subprocess
+          class Parser(HTMLParser):
+              active = False
+              code = []
+              def handle_starttag(self, tag, attrs):
+                  self.active = tag == "script" and dict(attrs).get("type") == "module" and "src" not in dict(attrs)
+              def handle_data(self, data):
+                  if self.active:
+                      self.code.append(data)
+              def handle_endtag(self, tag):
+                  if tag == "script":
+                      self.active = False
+          parser = Parser()
+          with open("partner/login.html") as f:
+              parser.feed(f.read())
+          assert parser.code, "Inline login module not found"
+          subprocess.run(["node", "--input-type=module", "--check"], input="\n".join(parser.code), text=True, check=True)
+          PY
+      - name: Existing API regression tests
+        working-directory: api
+        run: |
+          npm ci
+          npm test
