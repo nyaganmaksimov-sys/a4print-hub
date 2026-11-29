@@ -144,6 +144,16 @@ express.application.listen=function patchedPartnerAdminListen(...args){
       }catch(error){if(profileId)await service.from('partner_users').delete().eq('id',profileId);if(authUserId){try{await service.auth.admin.deleteUser(authUserId)}catch{}}throw error}
     }));
 
+    this.get('/api/v1/partner-admin/:partnerId/users/:userId/login',(req,res)=>admin(req,res,async(ctx)=>{
+      if(!ctx.roles.includes('ADMIN'))return res.status(403).json({success:false,error:'ADMIN_REQUIRED'});
+      const {data:user,error}=await service.from('partner_users').select('auth_user_id').eq('id',req.params.userId).eq('partner_id',req.params.partnerId).maybeSingle();
+      if(error)throw error;
+      if(!user?.auth_user_id)return res.status(404).json({success:false,error:'PARTNER_USER_NOT_FOUND'});
+      const alias=await service.from('auth_login_aliases').select('login,is_active').eq('auth_user_id',user.auth_user_id).maybeSingle();
+      if(alias.error)throw alias.error;
+      res.set('Cache-Control','no-store').json({success:true,alias:alias.data||null});
+    }));
+
     this.put('/api/v1/partner-admin/:partnerId/users/:userId/login',express.json(),(req,res)=>admin(req,res,async(ctx)=>{
       if(!ctx.roles.includes('ADMIN'))return res.status(403).json({success:false,error:'ADMIN_REQUIRED'});
       const {data:user,error}=await service.from('partner_users').select('auth_user_id').eq('id',req.params.userId).eq('partner_id',req.params.partnerId).maybeSingle();
