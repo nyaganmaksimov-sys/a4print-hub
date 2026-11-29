@@ -247,6 +247,23 @@
     finally{$('staffBootstrapSave').disabled=false}
   }
 
+  async function personalStaffLogin(){
+    const data=await api('/api/v1/pos/staff/personal-login',{method:'POST',body:'{}'});
+    if(!data?.token||!data?.staff?.id)throw new Error('Сервер не вернул сессию сотрудника.');
+    state.staffToken=data.token;state.profile=data.staff;state.organizationId=data.staff.organization_id;
+    state.isAdmin=!!data.staff.isAdmin;state.isOperator=!!data.staff.isOperator;
+    sessionStorage.setItem('a4_kassa_staff_token',data.token);
+    sessionStorage.setItem('a4_kassa_staff_profile',JSON.stringify(data.staff));
+    sessionStorage.setItem('a4_kassa_staff_expires',data.expires_at);
+    sessionStorage.setItem('a4_kassa_personal_subject',state.session.user.id);
+    window.A4KassaCurrentStaff={...data.staff,isAdmin:state.isAdmin};
+    try{localStorage.setItem('a4_kassa_selected_operator',data.staff.id)}catch{}
+    $('uiCashierName').textContent=data.staff.full_name;
+    $('uiCashierRole').textContent=state.isAdmin?'Администратор':'Кассир';
+    showApp();await startApp();
+    window.dispatchEvent(new CustomEvent('a4:kassa-queue-pending'));
+  }
+
   async function staffPinLogin(){
     const pin=$('staffPin').value;
     if(!state.selectedStaffId){$('staffLoginError').textContent='Сначала выберите сотрудника.';return}
@@ -273,7 +290,16 @@
     finally{$('staffLoginSubmit').disabled=false}
   }
 
-  function switchStaff(){
+  async function switchStaff(){
+    if(sessionStorage.getItem('a4_kassa_personal_subject')){
+      if(state.cart?.length||state.queue?.length||state.syncing||saleSubmitting){toast('Завершите чек и синхронизируйте очередь перед сменой сотрудника.',true);return;}
+      clearInterval(healthTimer);clearInterval(syncTimer);
+      try{const result=await supabase.auth.signOut({scope:'local'});if(result.error)throw result.error;}
+      catch(e){toast(friendly(e,'Не удалось завершить сеанс.'),true);return;}
+      sessionStorage.removeItem('a4_kassa_personal_subject');
+      sessionStorage.removeItem('a4_kassa_staff_token');sessionStorage.removeItem('a4_kassa_staff_profile');sessionStorage.removeItem('a4_kassa_staff_expires');
+      location.reload();return;
+    }
     if(state.cart?.length&&!confirm('В чеке есть незавершённые позиции. Они останутся на экране и будут оформлены от имени следующего сотрудника. Сменить сотрудника?'))return;
     sessionStorage.removeItem('a4_kassa_staff_token');
     sessionStorage.removeItem('a4_kassa_staff_profile');
@@ -287,12 +313,16 @@
   async function loginSubmit(e){
     e.preventDefault();$('loginError').textContent='';$('loginSubmit').disabled=true;$('loginSubmit').textContent='Входим…';
     try{
-      state.session=await backendPasswordLogin($('loginEmail').value.trim().toLowerCase(),$('loginPassword').value);
+      const login=$('loginEmail').value.trim().toLowerCase();
+      sessionStorage.removeItem('a4_kassa_personal_subject');
+      sessionStorage.removeItem('a4_kassa_staff_token');sessionStorage.removeItem('a4_kassa_staff_profile');sessionStorage.removeItem('a4_kassa_staff_expires');
+      state.session=await backendPasswordLogin(login,$('loginPassword').value);
       if(!state.session)throw new Error('Сессия не создана.');
       await checkAccess();
+      if(!login.includes('@')){await personalStaffLogin();return;}
       if(!state.isAdmin)throw new Error('Для общей учётной записи кассы нужны права администратора.');
       await showStaffLogin();
-    }catch(e2){showAuth(friendly(e2,'Не удалось войти.'))}
+    }catch(e2){await supabase.auth.signOut({scope:'local'}).catch(()=>{});state.session=null;state.profile=null;sessionStorage.removeItem('a4_kassa_personal_subject');showAuth(friendly(e2,'Не удалось войти.'))}
     finally{$('loginSubmit').disabled=false;$('loginSubmit').textContent='Войти'}
   }
 
@@ -903,7 +933,9 @@
     bind();await DB.open();
     const s=await supabase.auth.getSession();state.session=s.data.session;
     if(!state.session){showAuth();return}
-    try{await checkAccess();if(!state.isAdmin)throw new Error('Для общей учётной записи кассы нужны права администратора.');
+    try{await checkAccess();
+      if(sessionStorage.getItem('a4_kassa_personal_subject')===state.session.user.id){await personalStaffLogin();return;}
+      if(!state.isAdmin)throw new Error('Для общей учётной записи кассы нужны права администратора.');
       const cachedToken=sessionStorage.getItem('a4_kassa_staff_token'),cachedProfile=sessionStorage.getItem('a4_kassa_staff_profile'),expires=sessionStorage.getItem('a4_kassa_staff_expires');
       if(cachedToken&&cachedProfile&&expires&&new Date(expires).getTime()>Date.now()){try{const staff=JSON.parse(cachedProfile);state.staffToken=cachedToken;state.profile=staff;state.organizationId=staff.organization_id;state.isAdmin=!!staff.isAdmin;state.isOperator=!!staff.isOperator;window.A4KassaCurrentStaff={...staff,isAdmin:state.isAdmin};
         try{localStorage.setItem('a4_kassa_selected_operator',staff.id)}catch{}$('uiCashierName').textContent=staff.full_name;$('uiCashierRole').textContent=state.isAdmin?'Администратор':'Кассир';showApp();await startApp();return}catch{switchStaff()}}
