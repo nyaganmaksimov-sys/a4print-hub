@@ -173,6 +173,40 @@ app.patch('/api/v1/users/:id',requireAdmin,async(req,res,next)=>{
   }catch(e){next(e)}
 });
 
+// Explicit username management. Reuse existing organization-scoped administration.
+async function usernameTarget(req) {
+  const {data: target,error} = await supabase.from('users')
+    .select('id,auth_user_id,organization_units!users_organization_unit_id_fkey(organization_id)')
+    .eq('id',req.params.id).maybeSingle();
+  if(error) throw error;
+  if(!target?.auth_user_id || target.organization_units?.organization_id !== req.organizationId) return null;
+  return target;
+}
+app.get('/api/v1/users/:id/login',requireAdmin,async(req,res,next)=>{
+  try {
+    res.set('Cache-Control','no-store');
+    const target=await usernameTarget(req);
+    if(!target)return res.status(404).json({success:false,error:'USER_NOT_FOUND'});
+    const {data,error}=await supabase.from('auth_login_aliases').select('login,is_active').eq('auth_user_id',target.auth_user_id).maybeSingle();
+    if(error)throw error;
+    res.json({success:true,alias:data||null});
+  }catch(e){next(e)}
+});
+app.put('/api/v1/users/:id/login',requireAdmin,async(req,res,next)=>{
+  try {
+    res.set('Cache-Control','no-store');
+    const target=await usernameTarget(req);
+    if(!target)return res.status(404).json({success:false,error:'USER_NOT_FOUND'});
+    const login=typeof req.body?.login==='string'?req.body.login.trim().toLowerCase():'';
+    const active=req.body?.is_active;
+    if(!/^[a-z][a-z0-9._-]{2,31}$/.test(login)||typeof active!=='boolean')return res.status(400).json({success:false,error:'INVALID_LOGIN',message:'Логин: от 3 до 32 символов, латиница, цифры, точка, дефис или подчёркивание.'});
+    const {data,error}=await supabase.from('auth_login_aliases').upsert({auth_user_id:target.auth_user_id,login,is_active:active},{onConflict:'auth_user_id'}).select('login,is_active').single();
+    if(error?.code==='23505')return res.status(409).json({success:false,error:'LOGIN_TAKEN',message:'Этот логин уже занят.'});
+    if(error)throw error;
+    res.json({success:true,alias:data});
+  }catch(e){next(e)}
+});
+
 // -------------------------
 // Partner Portal management
 // -------------------------
