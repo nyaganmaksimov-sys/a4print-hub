@@ -210,6 +210,30 @@ app.post('/api/v1/mobile/auth/password', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Username aliases are assigned explicitly to existing auth UUIDs; never infer from email.
+app.post('/api/v1/mobile/auth/username', async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  const fail = () => res.status(401).json({success:false,error:'LOGIN_FAILED',message:'Неверный логин или пароль.'});
+  try {
+    const client = publicClient();
+    if (!client || !service) return res.status(503).json({success:false,error:'AUTH_NOT_CONFIGURED'});
+    const login = typeof req.body?.login === 'string' ? req.body.login.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!/^[a-z][a-z0-9._-]{2,31}$/.test(login) || !password || password.length > 1024) return fail();
+    // Require a provisioned alias, and do not disclose the underlying email.
+    const {data: alias, error: aliasError} = await service.from('auth_login_aliases')
+      .select('auth_user_id').eq('login', login).eq('is_active', true).maybeSingle();
+    if (aliasError) return res.status(503).json({success:false,error:'AUTH_UNAVAILABLE'});
+    if (!alias) return fail();
+    const {data: identity, error: identityError} = await service.auth.admin.getUserById(alias.auth_user_id);
+    if (identityError || !identity?.user?.email) return fail();
+    const {data, error} = await client.auth.signInWithPassword({email:identity.user.email,password});
+    if (error?.status === 429) return res.status(429).json({success:false,error:'RATE_LIMITED'});
+    if (error || !data?.session || data.user?.id !== alias.auth_user_id) return fail();
+    return res.json({success:true,session:sessionView(data.session)});
+  } catch (e) { next(e); }
+});
+
 app.post('/api/v1/mobile/auth/refresh', async (req, res, next) => {
   try {
     const client = publicClient();
