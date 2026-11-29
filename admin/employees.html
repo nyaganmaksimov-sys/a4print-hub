@@ -47,7 +47,7 @@
   <div id="employeeModal" class="modal"><form id="employeeForm" class="box">
     <h2 id="employeeModalTitle">Новый сотрудник</h2><input id="employeeId" type="hidden">
     <div class="grid2"><label class="field">ФИО<input id="fullName" required></label><label class="field">Телефон<input id="phone"></label></div>
-    <div class="grid2"><label class="field">Email<input id="email" type="email" required></label><label class="field">Пароль<input id="password" type="password" minlength="6" placeholder="Для нового — минимум 6 символов"></label></div>
+    <div class="grid2"><label class="field" id="legacyEmailWrap">Email учётной записи<input id="email" type="email" readonly></label><label class="field" id="newLoginWrap" hidden>Логин<input id="newLogin" type="text" maxlength="32" autocomplete="off" placeholder="operator01"></label><label class="field">Пароль<input id="password" type="password" minlength="6" placeholder="Для нового — минимум 10 символов"></label></div>
     <div class="grid2"><label class="field">Отдел<select id="employeeDepartment" required></select></label><label class="field">Должность<select id="employeePosition" required></select></label></div>
     <div class="field"><b>Роли и права</b><div id="employeeRoles" class="rolegrid"></div></div>
     <label id="activeWrap" class="field" style="display:none"><span><input id="active" type="checkbox" checked> Сотрудник активен</span></label>
@@ -73,7 +73,7 @@
     <div class="modal-actions"><button type="button" id="inviteCancel" class="btn secondary">Закрыть</button><button id="inviteCreate" class="btn">Создать ссылку</button></div>
   </form></div>
 
-  <script type="module" src="./employees.js?v=username-auth-stage1"></script>
+  <script type="module" src="./employees.js?v=username-auth-stage2"></script>
   <script type="module" src="./employee-invites.js?v=20260922-employees1"></script>
 </body>
 </html>
