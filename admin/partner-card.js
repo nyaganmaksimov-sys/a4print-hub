@@ -33,6 +33,28 @@ async function editPartnerLogin(user,btn){
   btn.disabled=true;
   const path='/api/v1/partner-admin/'+encodeURIComponent(partnerId)+'/users/'+encodeURIComponent(user.id)+'/login';
   try{
+    if(!user.auth_user_id){
+      const dialog=document.createElement('dialog');
+      const form=document.createElement('form');form.method='dialog';
+      const title=document.createElement('h3');title.textContent='Создать персональный доступ';
+      const login=document.createElement('input');login.required=true;login.placeholder='Логин';login.autocomplete='off';login.maxLength=32;
+      const password=document.createElement('input');password.type='password';password.required=true;password.minLength=10;password.autocomplete='new-password';password.placeholder='Пароль от 10 символов';
+      const save=document.createElement('button');save.textContent='Создать доступ';save.type='submit';save.value='save';
+      const cancel=document.createElement('button');cancel.textContent='Отмена';cancel.type='button';cancel.onclick=()=>dialog.close('cancel');
+      const label1=document.createElement('label');label1.textContent='Логин ';label1.append(login);
+      const label2=document.createElement('label');label2.textContent='Пароль ';label2.append(password);
+      form.append(title,label1,label2,save,cancel);form.style.display='grid';form.style.gap='12px';
+      dialog.append(form);document.body.append(dialog);
+      let credentials;
+      try{
+        await new Promise(resolve=>{dialog.addEventListener('close',resolve,{once:true});dialog.showModal();});
+        if(dialog.returnValue!=='save')return;
+        credentials={login:login.value.trim().toLowerCase(),password:password.value};
+      }finally{password.value='';dialog.remove();}
+      if(!/^[a-z][a-z0-9._-]{2,31}$/.test(credentials.login)||credentials.password.length<10)throw new Error('Проверьте логин и пароль.');
+      try{await api(path.replace(/\/login$/,'/provision-login'),{method:'POST',body:JSON.stringify(credentials)});}finally{credentials.password='';}
+      notify('success','Доступ создан',credentials.login);await load();return;
+    }
     const current=await api(path);
     const login=prompt('Логин пользователя (3–32 символа латиницей)',current.alias?.login||'');
     if(login===null)return;
