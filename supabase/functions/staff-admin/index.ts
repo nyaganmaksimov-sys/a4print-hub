@@ -173,9 +173,17 @@ async function authById(id:any){
   return data?.user||null;
 }
 async function createStaff(actorOrg:string,p:any){
-  const name=clean(p?.full_name,200),email=clean(p?.email,240).toLowerCase(),phone=clean(p?.phone,80)||null;
+  const name=clean(p?.full_name,200),phone=clean(p?.phone,80)||null;
+  const login=typeof p?.login==='string'?p.login.trim().toLowerCase():'';
+  const email=login?crypto.randomUUID()+'@staff.a4print-hub.invalid':clean(p?.email,240).toLowerCase();
   const pass=String(p?.password||''),ids=await roleIds(p?.role_ids);
-  if(!name||!email||pass.length<6)throw new Error('Укажите ФИО, email и пароль не короче 6 символов.');
+  if(login&&!/^[a-z][a-z0-9._-]{2,31}$/.test(login))throw new Error('Некорректный логин.');
+  if(!name||!email||pass.length<(login?10:6)||pass.length>1024)throw new Error('Укажите ФИО, логин и пароль от 10 символов.');
+  if(login){
+    const {data:alias,error}=await db.from('auth_login_aliases').select('login').eq('login',login).maybeSingle();
+    if(error)throw error;
+    if(alias)throw new Error('Этот логин уже занят.');
+  }
   const a=await assignment(actorOrg,p?.department_id,p?.position_id);
   const {data:existing,error:existingError}=await db.from('users').select('id').eq('email',email).maybeSingle();
   if(existingError)throw existingError;
@@ -196,6 +204,10 @@ async function createStaff(actorOrg:string,p:any){
     if(userErr||!user)throw userErr||new Error('Не удалось создать профиль сотрудника.');
     profileId=user.id;
     await setRoles(profileId,ids);
+    if(login){
+      const {error:aliasErr}=await db.from('auth_login_aliases').insert({login,auth_user_id:authData.user.id,is_active:true});
+      if(aliasErr)throw new Error(aliasErr.code==='23505'?'Этот логин уже занят.':'Не удалось назначить логин.');
+    }
     return(await users(actorOrg)).find((x:any)=>x.id===profileId)||{id:profileId};
   }catch(error){
     if(profileId)await db.from('users').delete().eq('id',profileId).catch(()=>{});
