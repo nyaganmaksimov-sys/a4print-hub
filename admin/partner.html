@@ -36,7 +36,7 @@
     <div class="two-stack">
       <article class="panel" data-workspace-key="partner-users">
         <div class="panel-head"><div><h2>Пользователи Partner CRM</h2><div class="panel-sub">Управление доступом сотрудников партнёра</div></div><div style="display:flex;gap:6px;align-items:center"><span id="usersCount" class="mini-pill"></span><button id="toggleUserCreate" type="button">＋ Пользователь</button></div></div>
-        <form id="userCreateForm" class="partner-form user-create-form" hidden><div class="user-create-title">Новый пользователь Partner CRM</div><label class="full">Имя<input name="full_name" required maxlength="200"></label><label>Email для входа<input name="email" type="email" required maxlength="240"></label><label>Телефон<input name="phone" maxlength="80"></label><label class="full">Временный пароль<input name="password" type="password" minlength="8" required placeholder="Не менее 8 символов"></label><label class="full user-admin-check"><input name="is_admin" type="checkbox" checked><span>Администратор компании</span></label><div class="partner-form-actions"><button id="createPartnerUser" class="primary" type="submit">Создать доступ</button><button id="cancelUserCreate" type="button">Отмена</button><span id="userCreateStatus" class="form-status"></span></div></form>
+        <form id="userCreateForm" class="partner-form user-create-form" hidden><div class="user-create-title">Новый пользователь Partner CRM</div><label class="full">Имя<input name="full_name" required maxlength="200"></label><label>Логин<input name="login" type="text" required maxlength="32" placeholder="partner01"></label><label>Телефон<input name="phone" maxlength="80"></label><label class="full">Временный пароль<input name="password" type="password" minlength="10" required placeholder="Не менее 10 символов"></label><label class="full user-admin-check"><input name="is_admin" type="checkbox" checked><span>Администратор компании</span></label><div class="partner-form-actions"><button id="createPartnerUser" class="primary" type="submit">Создать доступ</button><button id="cancelUserCreate" type="button">Отмена</button><span id="userCreateStatus" class="form-status"></span></div></form>
         <div id="partnerUsers" class="partner-users"><div class="empty-state">Загрузка…</div></div>
       </article>
       <article class="panel" data-workspace-key="partner-services"><div class="panel-head"><div><h2>Прайс партнёра</h2><div class="panel-sub">Услуги, которые A4PRINT может заказывать у партнёра</div></div><span id="servicesCount" class="mini-pill"></span></div><div id="supplierServices" class="services-list"><div class="empty-state">Загрузка…</div></div></article>
@@ -45,6 +45,6 @@
   </section>
 </section>
 </main>
-<script type="module" src="./partner-card.js?v=20260922-phase5-1"></script>
+<script type="module" src="./partner-card.js?v=username-auth-stage1"></script>
 </body>
 </html>
