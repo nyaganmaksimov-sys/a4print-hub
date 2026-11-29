@@ -140,7 +140,14 @@ $('loginForm')?.addEventListener('submit',async e=>{
   e.preventDefault();const btn=$('loginButton');setLoginError('');btn.disabled=true;btn.textContent='Входим…';
   try{
     const email=$('email').value.trim().toLowerCase();const password=$('password').value;
-    const data=await sb('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password},timeout:20000});
+    let data;
+    if(email.includes('@'))data=await sb('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password},timeout:20000});
+    else{
+      if(!/^[a-z][a-z0-9._-]{2,31}$/.test(email))throw new Error('Укажите корректный логин.');
+      const result=await request('https://api.a4print-hub.ru/api/v1/mobile/auth/username',{method:'POST',body:{login:email,password},timeout:20000});
+      if(!result.success||!result.session?.refresh_token)throw new Error('Сервер не вернул сессию.');
+      data=result.session;
+    }
     if(!data?.access_token)throw new Error('Сервер не вернул сессию.');
     saveSession(data);btn.textContent='Открываем A4PRINT HUB…';await enterApp();
   }catch(ex){showLogin(friendlyError(ex,'Не удалось войти.'))}
