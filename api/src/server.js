@@ -283,6 +283,32 @@ async function resolvePosOperator(req, requestedId) {
   return organizationId === req.posOrganizationId ? { ...data, organization_id: organizationId } : own;
 }
 
+// Personal POS session: the staff identity is derived only from the verified JWT.
+app.post('/api/v1/pos/staff/personal-login', async (req,res,next)=>{
+  try{
+    res.set('Cache-Control','no-store');
+    const ctx=await authContext(req);
+    if(ctx.error)return res.status(401).json({success:false,error:ctx.error});
+    const bearer=String(req.headers.authorization||'').replace(/^Bearer\s+/i,'');
+    const {data:verified,error:verifyError}=await ctx.client.auth.getUser(bearer);
+    if(verifyError||verified?.user?.id!==ctx.user.id)return res.status(401).json({success:false,error:'INVALID_SESSION'});
+    const {data:alias,error:aliasError}=await supabase.from('auth_login_aliases').select('auth_user_id').eq('auth_user_id',ctx.user.id).eq('is_active',true).maybeSingle();
+    if(aliasError)throw aliasError;
+    if(!alias)return res.status(403).json({success:false,error:'PERSONAL_LOGIN_NOT_ASSIGNED'});
+    const {data:own,error:ownError}=await supabase.from('users').select('id').eq('auth_user_id',ctx.user.id).maybeSingle();
+    if(ownError)throw ownError;
+    const staff=own?await loadPosStaffProfile(own.id):null;
+    const {data:org,error:orgError}=await supabase.from('organizations').select('id').eq('code','A4PRINT').eq('is_active',true).single();
+    if(orgError)throw orgError;
+    if(!staff?.is_active||staff.organization_id!==org.id||(!staff.isAdmin&&!staff.isOperator))return res.status(403).json({success:false,error:'POS_ACCESS_REQUIRED'});
+    const tenant=await requireMoySkladOrganization({service:supabase,authUserId:ctx.user.id,organizationId:staff.organization_id,posApp:true});
+    if(!tenant.ok)return moySkladTenantError(res,tenant);
+    const exp=Date.now()+POS_STAFF_TOKEN_TTL_MS;
+    const token=signPosStaffToken({staff_id:staff.id,auth_sub:ctx.user.id,organization_id:staff.organization_id,exp});
+    return res.json({success:true,token,expires_at:new Date(exp).toISOString(),staff:{id:staff.id,full_name:staff.full_name,position:staff.position||'',organization_unit_id:staff.organization_unit_id,organization_id:staff.organization_id,roles:staff.roles,isAdmin:staff.isAdmin,isOperator:staff.isOperator}});
+  }catch(e){next(e)}
+});
+
 // Shared cashier account bootstrap and PIN-based employee identity.
 app.get('/api/v1/pos/staff/login-list', requireAdmin, async (req, res, next) => {
   try {
