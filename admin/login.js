@@ -96,6 +96,15 @@ function clearReturn(){try{localStorage.removeItem(RETURN_KEY)}catch{}}
   }
 
   async function signInPassword(email,password){
+    if(!email.includes('@')){
+      if(!/^[a-z][a-z0-9._-]{2,31}$/.test(email))throw new Error('Укажите корректный логин.');
+      const r=await fetch(API_BASE+'/api/v1/mobile/auth/username',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:email,password}),cache:'no-store'});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.success||!d.session?.access_token||!d.session?.refresh_token)throw new Error(d.message||'Вход по логину временно недоступен.');
+      const result=await supabase.auth.setSession({access_token:d.session.access_token,refresh_token:d.session.refresh_token});
+      if(result.error||!result.data?.session)throw result.error||new Error('Сессия не создана.');
+      return result.data.session;
+    }
     let backendError=null;
     if(API_BASE){
       try{
