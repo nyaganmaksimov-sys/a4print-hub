@@ -108,7 +108,45 @@ function renderRequests() {
   document.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => openApprove(b.dataset.approve));
   document.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => rejectRequest(b.dataset.reject));
 }
+let loginRequestVersion=0;
+async function staffLoginRequest(id, method='GET', body) {
+  const {data}=await supabase.auth.getSession();
+  if(!data.session)throw new Error('Войдите в систему повторно.');
+  const base=String(cfg.apiBaseUrl||'https://a4print-hub-api.onrender.com').replace(/\/$/,'');
+  const response=await fetch(base+'/api/v1/users/'+encodeURIComponent(id)+'/login',{
+    method,headers:{'Authorization':'Bearer '+data.session.access_token,'Content-Type':'application/json'},
+    ...(body?{body:JSON.stringify(body)}:{}),cache:'no-store'
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok||!result.success)throw new Error(result.message||'Управление логинами пока недоступно.');
+  return result.alias;
+}
+async function loadStaffLogin(id){
+  const version=++loginRequestVersion;
+  $('usernameSettings').hidden=false;
+  $('staffLogin').value=''; $('staffLoginActive').checked=true;
+  $('staffLoginSave').disabled=true; $('staffLoginStatus').textContent='Загрузка логина…';
+  try{
+    const alias=await staffLoginRequest(id);
+    if(version!==loginRequestVersion||$('employeeId').value!==id)return;
+    $('staffLogin').value=alias?.login||''; $('staffLoginActive').checked=alias?.is_active!==false;
+    $('staffLoginStatus').textContent=alias?'':'Логин ещё не назначен.';
+    $('staffLoginSave').disabled=false;
+  }catch(e){if(version===loginRequestVersion&&$('employeeId').value===id)$('staffLoginStatus').textContent=e.message;}
+}
+$('staffLoginSave').onclick=async()=>{
+  const id=$('employeeId').value, version=loginRequestVersion;
+  const login=$('staffLogin').value.trim().toLowerCase();
+  if(!id||! /^[a-z][a-z0-9._-]{2,31}$/.test(login)){$('staffLoginStatus').textContent='Введите логин от 3 до 32 символов латиницей.';return;}
+  $('staffLoginSave').disabled=true;
+  try{
+    const alias=await staffLoginRequest(id,'PUT',{login,is_active:$('staffLoginActive').checked});
+    if(version===loginRequestVersion&&$('employeeId').value===id){$('staffLogin').value=alias.login;$('staffLoginStatus').textContent='Логин сохранён.';}
+  }catch(e){if(version===loginRequestVersion&&$('employeeId').value===id)$('staffLoginStatus').textContent=e.message;}
+  finally{if(version===loginRequestVersion&&$('employeeId').value===id)$('staffLoginSave').disabled=false;}
+};
 function openNew() {
+  ++loginRequestVersion; $('usernameSettings').hidden=true;
   $('employeeForm').reset(); $('employeeError').textContent=''; $('employeeId').value=''; $('employeeModalTitle').textContent='Новый сотрудник';
   $('email').disabled=false; $('password').required=true; $('activeWrap').style.display='none';
   $('employeeDepartment').innerHTML=departmentOptions(); wirePosition('employeeDepartment','employeePosition'); drawRoles($('employeeRoles'));
@@ -119,7 +157,7 @@ function openEdit(id) {
   $('employeeForm').reset(); $('employeeError').textContent=''; $('employeeId').value=u.id; $('employeeModalTitle').textContent='Настройки сотрудника';
   $('fullName').value=u.full_name||''; $('phone').value=u.phone||''; $('email').value=u.email||''; $('email').disabled=true; $('password').required=false; $('active').checked=u.is_active!==false; $('activeWrap').style.display='block';
   $('employeeDepartment').innerHTML=departmentOptions(u.organization_unit_id||''); $('employeeDepartment').value=u.organization_unit_id||''; wirePosition('employeeDepartment','employeePosition',u.position_id||'');
-  drawRoles($('employeeRoles'),(u.roles||[]).map(r=>r.id)); $('employeeModal').classList.add('open');
+  drawRoles($('employeeRoles'),(u.roles||[]).map(r=>r.id)); $('employeeModal').classList.add('open'); loadStaffLogin(id);
 }
 function openApprove(id) {
   const r = requests.find(x => x.id === id); if (!r) return;
