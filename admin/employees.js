@@ -126,6 +126,10 @@ async function loadStaffLogin(id){
   $('usernameSettings').hidden=false;
   $('staffLogin').value=''; $('staffLoginActive').checked=true;
   $('staffLoginSave').disabled=true; $('staffLoginStatus').textContent='Загрузка логина…';
+  if(employees.find(x=>x.id===id&&!x.auth_user_id)){
+    $('staffLoginStatus').textContent='Учётная запись не привязана. Введите логин и новый пароль, затем сохраните логин отдельно.';
+    $('staffLoginSave').disabled=false;return;
+  }
   try{
     const alias=await staffLoginRequest(id);
     if(version!==loginRequestVersion||$('employeeId').value!==id)return;
@@ -140,7 +144,17 @@ $('staffLoginSave').onclick=async()=>{
   if(!id||! /^[a-z][a-z0-9._-]{2,31}$/.test(login)){$('staffLoginStatus').textContent='Введите логин от 3 до 32 символов латиницей.';return;}
   $('staffLoginSave').disabled=true;
   try{
-    const alias=await staffLoginRequest(id,'PUT',{login,is_active:$('staffLoginActive').checked});
+    const employee=employees.find(x=>x.id===id);
+    let alias;
+    if(employee&&!employee.auth_user_id){
+      const password=$('password').value;
+      if(password.length<10)throw new Error('Для создания доступа введите новый пароль от 10 символов в поле «Пароль».');
+      if(!$('staffLoginActive').checked)throw new Error('Для создания доступа разрешите вход по логину.');
+      const result=await call('provision_login',{user_id:id,payload:{login,password}},12000);
+      alias=result.result;
+      $('password').value='';
+      await load();
+    }else alias=await staffLoginRequest(id,'PUT',{login,is_active:$('staffLoginActive').checked});
     if(version===loginRequestVersion&&$('employeeId').value===id){$('staffLogin').value=alias.login;$('staffLoginStatus').textContent='Логин сохранён.';}
   }catch(e){if(version===loginRequestVersion&&$('employeeId').value===id)$('staffLoginStatus').textContent=e.message;}
   finally{if(version===loginRequestVersion&&$('employeeId').value===id)$('staffLoginSave').disabled=false;}
