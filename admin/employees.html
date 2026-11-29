@@ -51,6 +51,7 @@
     <div class="grid2"><label class="field">Отдел<select id="employeeDepartment" required></select></label><label class="field">Должность<select id="employeePosition" required></select></label></div>
     <div class="field"><b>Роли и права</b><div id="employeeRoles" class="rolegrid"></div></div>
     <label id="activeWrap" class="field" style="display:none"><span><input id="active" type="checkbox" checked> Сотрудник активен</span></label>
+    <div id="usernameSettings" hidden><label class="field">Логин<input id="staffLogin" type="text" autocomplete="off" maxlength="32" placeholder="Например, operator01"></label><label><input id="staffLoginActive" type="checkbox" checked> Разрешить вход по логину</label><button type="button" class="btn secondary" id="staffLoginSave">Сохранить логин отдельно</button><p id="staffLoginStatus" role="status"></p></div>
     <div id="employeeError" class="error"></div><div class="modal-actions"><button type="button" id="employeeCancel" class="btn secondary">Отмена</button><button id="employeeSave" class="btn">Сохранить</button></div>
   </form></div>
 
@@ -72,7 +73,7 @@
     <div class="modal-actions"><button type="button" id="inviteCancel" class="btn secondary">Закрыть</button><button id="inviteCreate" class="btn">Создать ссылку</button></div>
   </form></div>
 
-  <script type="module" src="./employees.js?v=20260922-employees1"></script>
+  <script type="module" src="./employees.js?v=username-auth-stage1"></script>
   <script type="module" src="./employee-invites.js?v=20260922-employees1"></script>
 </body>
 </html>
