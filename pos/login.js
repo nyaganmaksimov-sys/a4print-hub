@@ -34,10 +34,17 @@ form.addEventListener('submit', async event => {
   try {
     await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: document.getElementById('email').value.trim(),
-      password: document.getElementById('password').value
-    });
+    const login=document.getElementById('email').value.trim().toLowerCase(),password=document.getElementById('password').value;
+    let result;
+    if(login.includes('@'))result=await supabase.auth.signInWithPassword({email:login,password});
+    else{
+      const base=String(cfg.apiBaseUrl||'https://a4print-hub-api.onrender.com').replace(/\/$/,'');
+      const r=await fetch(base+'/api/v1/mobile/auth/username',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login,password}),cache:'no-store'});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.success||!d.session?.access_token||!d.session?.refresh_token)throw new Error(d.message||'Вход по логину временно недоступен.');
+      result=await supabase.auth.setSession({access_token:d.session.access_token,refresh_token:d.session.refresh_token});
+    }
+    const signInError=result.error;
     if (signInError) throw signInError;
 
     const role = await checkRoleWithRetry();
