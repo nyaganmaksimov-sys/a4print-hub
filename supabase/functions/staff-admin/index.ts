@@ -215,6 +215,32 @@ async function createStaff(actorOrg:string,p:any){
     throw error;
   }
 }
+async function provisionStaffLogin(actorOrg:string,id:string,p:any){
+  const user=await staffInOrg(id,actorOrg);
+  if(!user.is_active)throw new Error('Сначала активируйте сотрудника.');
+  if(user.auth_user_id)throw new Error('Учётная запись уже привязана. Используйте обычное управление доступом.');
+  const login=typeof p?.login==='string'?p.login.trim().toLowerCase():'';
+  const password=typeof p?.password==='string'?p.password:'';
+  if(!/^[a-z][a-z0-9._-]{2,31}$/.test(login)||password.length<10||password.length>1024)throw new Error('Укажите корректный логин и пароль от 10 символов.');
+  const {data:dup,error:dupError}=await db.from('auth_login_aliases').select('login').eq('login',login).maybeSingle();
+  if(dupError)throw dupError;
+  if(dup)throw new Error('Этот логин уже занят.');
+  const email=crypto.randomUUID()+'@staff.a4print-hub.invalid';
+  const {data:created,error:createError}=await db.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{full_name:user.full_name}});
+  if(createError||!created.user)throw createError||new Error('Не удалось создать доступ.');
+  const authId=created.user.id;
+  try{
+    const {error:aliasError}=await db.from('auth_login_aliases').insert({login,auth_user_id:authId,is_active:true});
+    if(aliasError)throw aliasError;
+    const {data:linked,error:linkError}=await db.from('users').update({auth_user_id:authId,updated_at:new Date().toISOString()}).eq('id',user.id).eq('organization_unit_id',user.organization_unit_id).is('auth_user_id',null).select('id').maybeSingle();
+    if(linkError||!linked)throw linkError||new Error('Профиль изменился. Обновите список сотрудников.');
+    return {id:user.id,login};
+  }catch(error){
+    const cleanup=await db.auth.admin.deleteUser(authId);
+    if(cleanup.error)console.error('Failed to remove unlinked authentication account',cleanup.error.message);
+    throw error;
+  }
+}
 async function updateStaff(actorOrg:string,id:string,p:any){
   const user=await staffInOrg(id,actorOrg);
   const a=await assignment(actorOrg,p?.department_id,p?.position_id);
@@ -294,6 +320,7 @@ Deno.serve(async req=>{
     if(action==='roles')return json(req,{success:true,roles:await roles()});
     if(action==='list')return json(req,{success:true,users:await users(orgId)});
     if(action==='create')return json(req,{success:true,user:await createStaff(orgId,body?.payload||{})},201);
+    if(action==='provision_login')return json(req,{success:true,result:await provisionStaffLogin(orgId,body?.user_id,body?.payload||{})});
     if(action==='update')return json(req,{success:true,user:await updateStaff(orgId,body?.user_id,body?.payload||{})});
     if(action==='delete')return json(req,{success:true,user:await deleteStaff(actorId,orgId,body?.user_id)});
     if(action==='approve')return json(req,{success:true,result:await approve(actorId,body?.payload||{})});
