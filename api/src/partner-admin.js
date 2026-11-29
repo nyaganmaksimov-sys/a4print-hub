@@ -154,6 +154,36 @@ express.application.listen=function patchedPartnerAdminListen(...args){
       res.set('Cache-Control','no-store').json({success:true,alias:alias.data||null});
     }));
 
+    this.post('/api/v1/partner-admin/:partnerId/users/:userId/provision-login',express.json(),(req,res)=>admin(req,res,async(ctx)=>{
+      if(!ctx.roles.includes('ADMIN'))return res.status(403).json({success:false,error:'ADMIN_REQUIRED'});
+      const partner=await getPartner(req.params.partnerId);
+      const {data:user,error}=await service.from('partner_users').select('id,auth_user_id,full_name,is_active').eq('id',req.params.userId).eq('partner_id',req.params.partnerId).maybeSingle();
+      if(error)throw error;
+      if(!partner?.is_active||!user?.is_active)return res.status(404).json({success:false,error:'PARTNER_USER_NOT_AVAILABLE'});
+      if(user.auth_user_id)return res.status(409).json({success:false,error:'ACCOUNT_ALREADY_LINKED'});
+      const login=typeof req.body?.login==='string'?req.body.login.trim().toLowerCase():'';
+      const password=typeof req.body?.password==='string'?req.body.password:'';
+      if(!/^[a-z][a-z0-9._-]{2,31}$/.test(login)||password.length<10||password.length>1024)return res.status(400).json({success:false,error:'INVALID_CREDENTIAL_FORMAT'});
+      const {data:dup,error:dupError}=await service.from('auth_login_aliases').select('login').eq('login',login).maybeSingle();
+      if(dupError)throw dupError;
+      if(dup)return res.status(409).json({success:false,error:'LOGIN_TAKEN'});
+      const email=globalThis.crypto.randomUUID()+'@staff.a4print-hub.invalid';
+      const {data:created,error:createError}=await service.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{full_name:user.full_name}});
+      if(createError||!created?.user)throw createError||new Error('AUTH_CREATE_FAILED');
+      const authId=created.user.id;
+      try{
+        const {error:aliasError}=await service.from('auth_login_aliases').insert({login,auth_user_id:authId,is_active:true});
+        if(aliasError)throw aliasError;
+        const {data:linked,error:linkError}=await service.from('partner_users').update({auth_user_id:authId,updated_at:new Date().toISOString()}).eq('id',user.id).eq('partner_id',req.params.partnerId).is('auth_user_id',null).eq('is_active',true).select('id').maybeSingle();
+        if(linkError||!linked)throw linkError||new Error('PROFILE_CHANGED');
+        return res.status(201).json({success:true,alias:{login,is_active:true}});
+      }catch(e){
+        const cleanup=await service.auth.admin.deleteUser(authId);
+        if(cleanup.error)console.error('Unlinked partner auth cleanup failed',cleanup.error.message);
+        throw e;
+      }
+    }));
+
     this.put('/api/v1/partner-admin/:partnerId/users/:userId/login',express.json(),(req,res)=>admin(req,res,async(ctx)=>{
       if(!ctx.roles.includes('ADMIN'))return res.status(403).json({success:false,error:'ADMIN_REQUIRED'});
       const {data:user,error}=await service.from('partner_users').select('auth_user_id').eq('id',req.params.userId).eq('partner_id',req.params.partnerId).maybeSingle();
