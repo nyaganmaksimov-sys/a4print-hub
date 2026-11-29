@@ -96,7 +96,7 @@ function renderEmployees() {
   const list = employees.filter(u => `${u.full_name||''} ${u.email||''} ${u.phone||''} ${positionName(u.position_id,u.position)} ${departmentName(u.organization_unit_id)} ${(u.roles||[]).map(r=>r.name).join(' ')}`.toLowerCase().includes(q));
   if (!list.length) { $('employeeList').className='empty'; $('employeeList').textContent='Сотрудники не найдены'; return; }
   $('employeeList').className='table-wrap';
-  $('employeeList').innerHTML = `<table class="table"><thead><tr><th>Сотрудник</th><th>Отдел / должность</th><th>Роли</th><th>Статус</th><th></th></tr></thead><tbody>${list.map(u => `<tr><td><div class="person"><div class="avatar">${esc(initials(u.full_name))}</div><div><b>${esc(u.full_name)}</b><small>${esc(u.email||'')}</small><small>${esc(u.phone||'')}</small></div></div></td><td><b>${esc(positionName(u.position_id,u.position)||'Не назначена')}</b><small>${esc(departmentName(u.organization_unit_id)||'Отдел не назначен')}</small></td><td><div class="roles">${(u.roles||[]).map(r=>`<span class="role">${esc(r.name)}</span>`).join('')||'<span class="muted">Нет ролей</span>'}</div></td><td><span class="status ${u.is_active?'on':'off'}">${u.is_active?'Активен':'Отключён'}</span></td><td><button class="btn secondary" data-edit="${u.id}">Настроить</button></td></tr>`).join('')}</tbody></table>`;
+  $('employeeList').innerHTML = `<table class="table"><thead><tr><th>Сотрудник</th><th>Отдел / должность</th><th>Роли</th><th>Статус</th><th></th></tr></thead><tbody>${list.map(u => `<tr><td><div class="person"><div class="avatar">${esc(initials(u.full_name))}</div><div><b>${esc(u.full_name)}</b><small>${esc(String(u.email||'').endsWith('@staff.a4print-hub.invalid')?'':u.email||'')}</small><small>${esc(u.phone||'')}</small></div></div></td><td><b>${esc(positionName(u.position_id,u.position)||'Не назначена')}</b><small>${esc(departmentName(u.organization_unit_id)||'Отдел не назначен')}</small></td><td><div class="roles">${(u.roles||[]).map(r=>`<span class="role">${esc(r.name)}</span>`).join('')||'<span class="muted">Нет ролей</span>'}</div></td><td><span class="status ${u.is_active?'on':'off'}">${u.is_active?'Активен':'Отключён'}</span></td><td><button class="btn secondary" data-edit="${u.id}">Настроить</button></td></tr>`).join('')}</tbody></table>`;
   document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEdit(b.dataset.edit));
   document.querySelectorAll('[data-delete]').forEach(b => b.onclick = () => deleteEmployee(b.dataset.delete,b));
 }
@@ -148,14 +148,14 @@ $('staffLoginSave').onclick=async()=>{
 function openNew() {
   ++loginRequestVersion; $('usernameSettings').hidden=true;
   $('employeeForm').reset(); $('employeeError').textContent=''; $('employeeId').value=''; $('employeeModalTitle').textContent='Новый сотрудник';
-  $('email').disabled=false; $('password').required=true; $('activeWrap').style.display='none';
+  $('legacyEmailWrap').hidden=true; $('email').disabled=true; $('newLoginWrap').hidden=false; $('newLogin').required=true; $('password').minLength=10; $('password').required=true; $('activeWrap').style.display='none';
   $('employeeDepartment').innerHTML=departmentOptions(); wirePosition('employeeDepartment','employeePosition'); drawRoles($('employeeRoles'));
   $('employeeModal').classList.add('open');
 }
 function openEdit(id) {
   const u = employees.find(x => x.id === id); if (!u) return;
   $('employeeForm').reset(); $('employeeError').textContent=''; $('employeeId').value=u.id; $('employeeModalTitle').textContent='Настройки сотрудника';
-  $('fullName').value=u.full_name||''; $('phone').value=u.phone||''; $('email').value=u.email||''; $('email').disabled=true; $('password').required=false; $('active').checked=u.is_active!==false; $('activeWrap').style.display='block';
+  $('newLoginWrap').hidden=true; $('newLogin').required=false; $('legacyEmailWrap').hidden=true; $('password').minLength=6; $('fullName').value=u.full_name||''; $('phone').value=u.phone||''; $('email').value=u.email||''; $('email').disabled=true; $('password').required=false; $('active').checked=u.is_active!==false; $('activeWrap').style.display='block';
   $('employeeDepartment').innerHTML=departmentOptions(u.organization_unit_id||''); $('employeeDepartment').value=u.organization_unit_id||''; wirePosition('employeeDepartment','employeePosition',u.position_id||'');
   drawRoles($('employeeRoles'),(u.roles||[]).map(r=>r.id)); $('employeeModal').classList.add('open'); loadStaffLogin(id);
 }
@@ -188,7 +188,7 @@ $('employeeForm').onsubmit = async e => {
   const body={full_name:$('fullName').value.trim(),phone:$('phone').value.trim(),role_ids,department_id:$('employeeDepartment').value,position_id:$('employeePosition').value};
   if(!role_ids.length) return $('employeeError').textContent='Выберите хотя бы одну роль.';
   if(!body.department_id||!body.position_id) return $('employeeError').textContent='Выберите отдел и должность.';
-  if(!id){body.email=$('email').value.trim();body.password=$('password').value}else{body.is_active=$('active').checked;if($('password').value)body.password=$('password').value}
+  if(!id){body.login=$('newLogin').value.trim().toLowerCase();body.password=$('password').value;if(!/^[a-z][a-z0-9._-]{2,31}$/.test(body.login))return $('employeeError').textContent='Логин: от 3 до 32 символов латиницей.';if(body.password.length<10)return $('employeeError').textContent='Пароль должен содержать минимум 10 символов.';}else{body.is_active=$('active').checked;if($('password').value)body.password=$('password').value}
   try{$('employeeSave').disabled=true;await call(id?'update':'create',id?{user_id:id,payload:body}:{payload:body},12000);$('employeeModal').classList.remove('open');await load()}catch(x){$('employeeError').textContent=x.message}finally{$('employeeSave').disabled=false}
 };
 $('approveForm').onsubmit = async e => {
