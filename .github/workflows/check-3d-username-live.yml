@@ -1,0 +1,30 @@
+name: Check live 3D username API
+on:
+  pull_request:
+    paths:
+      - 'admin/3d-artprint-login.*'
+      - '.github/workflows/check-3d-username-live.yml'
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify CORS and reject invalid credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://a4print-hub-api.onrender.com/api/v1/mobile/auth/username'
+          origin='https://nyaganmaksimov-sys.github.io'
+          code=$(curl -sS --max-time 90 -D /tmp/options.headers -o /tmp/options.body -w '%{http_code}' -X OPTIONS "$url" -H "Origin: $origin" -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: content-type')
+          echo "Preflight HTTP: $code"
+          [[ "$code" == 204 || "$code" == 200 ]]
+          tr -d '\r' < /tmp/options.headers | grep -iFx "access-control-allow-origin: $origin"
+          code=$(curl -sS --max-time 40 -D /tmp/login.headers -o /tmp/login.json -w '%{http_code}' -X POST "$url" -H "Origin: $origin" -H 'Content-Type: application/json' --data '{"login":"","password":""}')
+          echo "Invalid credentials HTTP: $code"
+          [[ "$code" == 401 ]]
+          tr -d '\r' < /tmp/login.headers | grep -iFx "access-control-allow-origin: $origin"
+          node -e "const d=require('/tmp/login.json'); if(d.success!==false||d.error!=='LOGIN_FAILED'||d.session)process.exit(1); console.log('Invalid request rejected without a session')"
