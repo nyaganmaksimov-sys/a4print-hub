@@ -22,6 +22,7 @@ const trustedOrigins = new Set([
   ...configuredOrigins,
   'https://a4print-hub.ru',
   'https://www.a4print-hub.ru',
+  'https://nyaganmaksimov-sys.github.io',
   'http://localhost:3000',
   'http://localhost:5173',
   'http://127.0.0.1:3000',
@@ -207,6 +208,51 @@ app.post('/api/v1/mobile/auth/password', async (req, res, next) => {
       });
     }
     res.json({ success: true, session: sessionView(data.session) });
+  } catch (e) { next(e); }
+});
+
+// Username aliases are assigned explicitly to existing auth UUIDs; never infer from email.
+// Bounded, per-process throttling. Production ingress must also enforce a shared limit.
+const usernameAttempts=new Map();
+const usernameWindowMs=60_000;
+function allowUsernameAttempt(key,limit,now=Date.now()){
+  const entry=usernameAttempts.get(key);
+  if(entry&&entry.until>now){if(entry.count>=limit)return false;entry.count++;return true;}
+  if(usernameAttempts.size>=10000){
+    for(const [k,v] of usernameAttempts){if(v.until<=now)usernameAttempts.delete(k);}
+    if(usernameAttempts.size>=10000&&!usernameAttempts.has(key))return false;
+  }
+  usernameAttempts.set(key,{count:1,until:now+usernameWindowMs});
+  return true;
+}
+app.post('/api/v1/mobile/auth/username', async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  const fail = () => res.status(401).json({success:false,error:'LOGIN_FAILED',message:'Неверный логин или пароль.'});
+  try {
+    const client = publicClient();
+    if (!client || !service) return res.status(503).json({success:false,error:'AUTH_NOT_CONFIGURED'});
+    const login = typeof req.body?.login === 'string' ? req.body.login.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const limited=()=>{res.set('Retry-After','60');return res.status(429).json({success:false,error:'RATE_LIMITED',message:'Слишком много попыток. Повторите позже.'});};
+    // req.ip uses the configured Express trust-proxy policy, not arbitrary forwarded headers.
+    if(!allowUsernameAttempt('ip:'+String(req.ip||'unknown'),120))return limited();
+    if (!/^[a-z][a-z0-9._-]{2,31}$/.test(login) || !password || password.length > 1024) return fail();
+    if(!allowUsernameAttempt('login:'+login,10))return limited();
+    // Require a provisioned alias, and do not disclose the underlying email.
+    const {data: alias, error: aliasError} = await service.from('auth_login_aliases')
+      .select('auth_user_id').eq('login', login).eq('is_active', true).maybeSingle();
+    if (aliasError) return res.status(503).json({success:false,error:'AUTH_UNAVAILABLE'});
+    if (!alias) return fail();
+    const {data: identity, error: identityError} = await service.auth.admin.getUserById(alias.auth_user_id);
+    if (identityError || !identity?.user?.email) return fail();
+    const {data, error} = await client.auth.signInWithPassword({email:identity.user.email,password});
+    if (error?.status === 429) return res.status(429).json({success:false,error:'RATE_LIMITED'});
+    if (error || !data?.session || data.user?.id !== alias.auth_user_id) return fail();
+    const staff=await service.from('users').select('is_active,organization_units(organizations(code,is_active))').eq('auth_user_id',alias.auth_user_id).maybeSingle();
+    if(staff.error||staff.data?.is_active!==true||staff.data?.organization_units?.organizations?.code!=='3DARTPRINT'||staff.data?.organization_units?.organizations?.is_active!==true){
+      await client.auth.signOut({scope:'local'}).catch(()=>{});return fail();
+    }
+    return res.json({success:true,session:sessionView(data.session)});
   } catch (e) { next(e); }
 });
 
