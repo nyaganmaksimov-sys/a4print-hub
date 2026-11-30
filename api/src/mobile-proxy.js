@@ -22,6 +22,7 @@ const trustedOrigins = new Set([
   ...configuredOrigins,
   'https://a4print-hub.ru',
   'https://www.a4print-hub.ru',
+  'https://nyaganmaksimov-sys.github.io',
   'http://localhost:3000',
   'http://localhost:5173',
   'http://127.0.0.1:3000',
