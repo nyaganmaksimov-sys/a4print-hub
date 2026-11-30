@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in api/src/mobile-proxy.js api/src/gateway-users.js api/src/server.js api/src/partner-admin.js admin/login.js admin/employees.js admin/partner-card.js pos/login.js kassa/app.js mobile/app.js; do
+          for file in api/src/mobile-proxy.js api/src/gateway-users.js api/src/server.js api/src/partner-admin.js admin/login.js admin/3d-artprint-login.js admin/employees.js admin/partner-card.js pos/login.js kassa/app.js mobile/app.js; do
             node --input-type=module --check < "$file"
           done
       - name: Check inline partner login module
