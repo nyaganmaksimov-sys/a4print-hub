@@ -49,7 +49,8 @@ const corsOptions = {
   ],
   maxAge: 86400
 };
-app.use(cors(corsOptions));
+app.use('/api/v1/artprint/web-requests', cors({origin(origin,cb){cb(null,origin==='https://3d-artprint.ru'||origin==='https://www.3d-artprint.ru')},methods:['POST','OPTIONS'],allowedHeaders:['Content-Type'],maxAge:600}));
+app.use((req,res,next)=>req.path==='/api/v1/artprint/web-requests'?next():cors(corsOptions)(req,res,next));
 app.use(express.json({ limit: '2mb' }));
 
 // Render does not expose request logs/latency for this service, so keep a
@@ -73,6 +74,46 @@ app.use((req, res, next) => {
 const service = supabaseUrl && serviceKey
   ? createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
   : null;
+
+// Public website intake only; never exposes the employee order RPC.
+const artprintOrigins = new Set(['https://3d-artprint.ru','https://www.3d-artprint.ru']);
+const artprintPath = '/api/v1/artprint/web-requests';
+const artprintHits = new Map();
+let artprintGlobal = {start:Date.now(),count:0};
+function artprintLimit(req,res,next){
+  if(process.env.ARTPRINT_WEB_INTAKE_ENABLED !== 'true')return res.status(503).json({success:false,error:'INTAKE_DISABLED'});
+  if(!artprintOrigins.has(req.get('Origin')))return res.status(403).json({success:false,error:'ORIGIN_DENIED'});
+  const now=Date.now(), key=req.socket.remoteAddress || 'unknown';
+  if(now-artprintGlobal.start>=60000)artprintGlobal={start:now,count:0};
+  for(const [k,v] of artprintHits)if(now-v.start>=600000)artprintHits.delete(k);
+  let hit=artprintHits.get(key);if(!hit){if(artprintHits.size>=10000)return res.status(429).json({success:false,error:'RATE_LIMIT'});hit={start:now,count:0};artprintHits.set(key,hit)}
+  if(++artprintGlobal.count>60||++hit.count>20){res.set('Retry-After','600');return res.status(429).json({success:false,error:'RATE_LIMIT'})}
+  next();
+}
+app.post(artprintPath,artprintLimit,async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!service)return res.status(503).json({success:false,error:'DATABASE_UNAVAILABLE'});
+  const b=req.body;
+  if(!b||typeof b!=='object'||Array.isArray(b))return res.status(400).json({success:false,error:'INVALID_REQUEST'});
+  const clean=(v,max)=>typeof v==='string'&&v.trim().length<=max?v.trim():null;
+  const name=clean(b.name,120),contact=clean(b.contact,180),task=clean(b.task,10000),key=clean(b.request_key,36);
+  const kinds=new Set(['print','resin','cnc','scan','cad','air','canvas','souvenir','other']);
+  const qty=b.quantity==null?null:b.quantity;
+  const date=b.desired_date==null||b.desired_date===''?null:b.desired_date;
+  const links=b.file_links??[];
+  const validLink=v=>{if(typeof v!=='string'||v.length>1000)return false;try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}};
+  if(!name||!contact||!task||!key||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)||!kinds.has(b.service)||(qty!==null&&(!Number.isInteger(qty)||qty<1||qty>100000))||(date!==null&&(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date))||!Array.isArray(links)||links.length>20||!links.every(validLink))return res.status(400).json({success:false,error:'INVALID_REQUEST'});
+  try{
+    const org=await service.from('organizations').select('id').eq('code','3DARTPRINT').single();
+    if(org.error||!org.data?.id)throw new Error('organization unavailable');
+    const result=await service.from('artprint_web_requests').insert({organization_id:org.data.id,request_key:key,customer_name:name,contact,service:b.service,task,quantity:qty,desired_date:date,file_links:links}).select('id').single();
+    if(result.error){
+      if(result.error.code==='23505')return res.status(200).json({success:true,request_key:key});
+      throw result.error;
+    }
+    return res.status(201).json({success:true,request_key:key});
+  }catch(err){console.error('[ARTPRINT_INTAKE]',String(err?.code||'UNAVAILABLE'));return res.status(503).json({success:false,error:'INTAKE_UNAVAILABLE'})}
+});
 
 app.get('/api/v1/health', (_req, res) => res.json({
   success: true,
