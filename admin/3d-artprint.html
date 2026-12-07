@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="./3d-artprint.css?v=19">
 <script src="./vendor/supabase.js?v=20260905-1"></script>
 <script src="./config.js?v=20260922-direct1"></script>
-</head>
+<style>#websiteRequests{min-width:0}.web-requests-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0}.web-request{border:1px solid #536578;border-radius:12px;padding:16px;margin:12px 0;overflow-wrap:anywhere}.web-request h3{margin:0 0 8px}.web-request p{margin:8px 0;white-space:pre-wrap}.web-request label{display:grid;gap:5px;margin:10px 0}.web-request textarea,.web-request input,.web-request select,.web-requests-controls select{max-width:100%;padding:8px;background:#152335;color:#f1f5f9;border:1px solid #536578;border-radius:6px}.web-request textarea{width:100%;min-height:70px}.web-request button,.web-requests-controls button{padding:9px 13px}.web-request a{display:block;color:#9bd8ff;overflow-wrap:anywhere}.web-request button:disabled,.web-requests-controls button:disabled{opacity:.5}</style></head>
 <body>
 <div class="shell">
 <aside class="nav">
@@ -32,7 +32,7 @@
 <a class="kpi" href="./3d-artprint-workspace.html?section=orders&status=READY"><span>Готовы</span><strong id="readyOrders">—</strong><small>По всем доступным заказам</small></a>
 <a class="kpi" href="./3d-artprint-workspace.html?section=production"><span>Задания в очереди</span><strong id="queuedJobs">—</strong><small>По активным заданиям в HUB</small></a>
 </section>
-<section class="panel" id="fleetPanel"><div class="panelhead"><div><h2>Парк FDM-принтеров</h2><p>4 физических устройства · 5 профилей слайсера</p></div></div><div id="printerFleet" class="fleet-grid"></div><p class="calc-hint">Привязка станков сохраняется только в этом браузере, не создаёт дубликаты оборудования и не меняет реестр HUB.</p></section><div class="cols production-overview">
+<section class="panel" id="websiteRequests"><div class="panelhead"><div><h2>Заявки с сайта</h2><p>Входящие обращения 3D-ARTPRINT · согласование до запуска производства</p></div><button id="webRequestsReload" type="button">Обновить</button></div><div class="web-requests-controls"><label>Статус <select id="webRequestsFilter"><option value="new">Новые</option><option value="review">На рассмотрении</option><option value="quoted">Цена согласовывается</option><option value="confirmed">Подтверждённые</option><option value="rejected">Отклонённые</option><option value="all">Все</option></select></label><span id="webRequestsCount"></span></div><p id="webRequestsStatus" role="status" aria-live="polite"></p><div id="webRequestsList"></div><div class="web-requests-controls"><button type="button" id="webRequestsPrev" disabled>Назад</button><button type="button" id="webRequestsNext" disabled>Далее</button></div></section><section class="panel" id="fleetPanel"><div class="panelhead"><div><h2>Парк FDM-принтеров</h2><p>4 физических устройства · 5 профилей слайсера</p></div></div><div id="printerFleet" class="fleet-grid"></div><p class="calc-hint">Привязка станков сохраняется только в этом браузере, не создаёт дубликаты оборудования и не меняет реестр HUB.</p></section><div class="cols production-overview">
 <section class="panel"><div class="panelhead"><div><h2>Последние заказы</h2><p>Только направление 3D-ARTPRINT</p></div><a href="./3d-artprint-workspace.html?section=orders">Все заказы →</a></div><div id="orderList" class="list"><div class="empty">Загружаем заказы…</div></div></section>
 <section class="panel"><div class="panelhead"><div><h2>Очередь производства</h2><p>Очередь и задания в работе</p></div><a href="./3d-artprint-workspace.html?section=production">Открыть →</a></div><div id="jobList" class="list"><div class="empty">Загружаем задания…</div></div></section>
 </div>
@@ -50,4 +50,4 @@
 <div class="footer-note">Показатели рассчитываются по данным HUB. Финансовые показатели появятся после подключения проверенных агрегатов для организации.</div>
 </main></div>
 <script type="module" src="./3d-artprint-fleet.js?v=10"></script><script type="module" src="./3d-artprint-profiles.js?v=1"></script><script type="module" src="./3d-artprint-job-profiles.js?v=1"></script><script type="module" src="./3d-artprint.js?v=9"></script>
-<script type="module" src="./3d-artprint-voice-alerts.js?v=20261030-1"></script></body></html>
+<script type="module" src="./3d-artprint-voice-alerts.js?v=20261030-1"></script><script type="module" src="./3d-artprint-web-requests.js?v=1"></script></body></html>
