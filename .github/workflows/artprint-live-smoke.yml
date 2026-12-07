@@ -1,0 +1,47 @@
+name: ARTPrint live smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/artprint-live-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify published server and protected routes
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error, time
+          base = 'https://a4print-hub-api.onrender.com'
+          def request(url, method='GET', body=None, headers=None):
+              req=urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+              try:
+                  with urllib.request.urlopen(req,timeout=90) as r:
+                      return r.status,r.read().decode(),dict(r.headers)
+              except urllib.error.HTTPError as e:
+                  return e.code,e.read().decode(),dict(e.headers)
+          for attempt in range(2):
+              try:
+                  status,body,_=request(base+'/api/v1/health')
+                  assert status==200 and json.loads(body).get('success') is True
+                  break
+              except Exception:
+                  if attempt: raise
+                  time.sleep(5)
+          print('API health: PASS')
+          status,body,_=request(base+'/api/v1/artprint/manager/requests')
+          assert status==401 and json.loads(body).get('error')=='AUTH_REQUIRED', (status,'manager auth check failed')
+          print('Manager rejects anonymous access: PASS')
+          status,body,_=request(base+'/api/v1/artprint/web-requests','POST',b'{}',{'Content-Type':'application/json','Origin':'https://3d-artprint.ru'})
+          assert status==503 and json.loads(body).get('error')=='INTAKE_DISABLED', (status,'unexpected intake state')
+          print('Public intake remains disabled: PASS')
+          status,body,_=request('https://nyaganmaksimov-sys.github.io/a4print-hub/admin/3d-artprint.html')
+          assert status==200 and 'webRequestsList' in body
+          print('Published manager panel: PASS')
+          status,body,_=request('https://nyaganmaksimov-sys.github.io/a4print-hub/admin/3d-artprint-web-requests.js?v=1')
+          assert status==200 and '/api/v1/artprint/manager/requests' in body
+          print('Published manager script: PASS')
+          PY
