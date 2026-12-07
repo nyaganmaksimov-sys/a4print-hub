@@ -230,6 +230,53 @@ async function requireAdmin(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// Only active administrators of the 3D-ARTPRINT organization may manage website requests.
+async function artprintManager(req,res,next){
+  res.set('Cache-Control','no-store');
+  try{
+    if(!service)return res.status(503).json({success:false,error:'DATABASE_UNAVAILABLE'});
+    const token=String(req.headers.authorization||'').replace(/^Bearer\s+/i,'').trim();
+    if(!token)return res.status(401).json({success:false,error:'AUTH_REQUIRED'});
+    const identity=await service.auth.getUser(token);
+    if(identity.error||!identity.data?.user?.id)return res.status(401).json({success:false,error:'INVALID_SESSION'});
+    const staff=await service.from('users').select('id,is_active,organization_units(organizations(id,code,is_active))').eq('auth_user_id',identity.data.user.id).maybeSingle();
+    if(staff.error)throw staff.error;
+    const org=staff.data?.organization_units?.organizations;
+    if(staff.data?.is_active!==true||org?.code!=='3DARTPRINT'||org?.is_active!==true)return res.status(403).json({success:false,error:'FORBIDDEN'});
+    const roles=await service.from('user_roles').select('roles(name)').eq('user_id',staff.data.id);
+    if(roles.error)throw roles.error;
+    if(!roles.data?.some(r=>r.roles?.name==='ADMIN'))return res.status(403).json({success:false,error:'FORBIDDEN'});
+    req.artprintOrg=org.id;next();
+  }catch(e){console.error('[ARTPRINT_MANAGER]',String(e?.code||'UNAVAILABLE'));res.status(503).json({success:false,error:'UNAVAILABLE'})}
+}
+const managerPath='/api/v1/artprint/manager/requests';
+app.get(managerPath,artprintManager,async(req,res)=>{
+  try{
+    const status=String(req.query.status||'new');
+    const page=Number(req.query.page||1);
+    const allowed=['all','new','review','quoted','confirmed','rejected'];
+    if(!allowed.includes(status)||!Number.isInteger(page)||page<1||page>1000)return res.status(400).json({success:false,error:'INVALID_FILTER'});
+    let q=service.from('artprint_web_requests').select('id,request_key,created_at,customer_name,contact,service,task,quantity,desired_date,file_links,status,agreed_price,manager_note,order_id',{count:'exact'}).eq('organization_id',req.artprintOrg);
+    if(status!=='all')q=q.eq('status',status);
+    const result=await q.order('created_at',{ascending:false}).order('id',{ascending:false}).range((page-1)*25,page*25-1);
+    if(result.error)throw result.error;
+    res.json({success:true,rows:result.data,total:result.count,page});
+  }catch(e){console.error('[ARTPRINT_MANAGER_LIST]',String(e?.code||'UNAVAILABLE'));res.status(503).json({success:false,error:'UNAVAILABLE'})}
+});
+app.patch(managerPath+'/:id',artprintManager,async(req,res)=>{
+  const id=req.params.id,b=req.body;
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!b||typeof b!=='object'||Array.isArray(b))return res.status(400).json({success:false,error:'INVALID_REQUEST'});
+  const transitions={new:['review','rejected'],review:['quoted','rejected'],quoted:['review','confirmed','rejected'],confirmed:[],rejected:[]};
+  const from=b.expected_status,to=b.status,price=b.agreed_price,note=b.manager_note;
+  if(!Object.hasOwn(transitions,from)||!transitions[from].includes(to)||typeof note!=='string'||note.length>4000||(price!==null&&(typeof price!=='number'||!Number.isFinite(price)||price<0||price>9999999999.99))||(['quoted','confirmed'].includes(to)&&price===null))return res.status(400).json({success:false,error:'INVALID_TRANSITION'});
+  try{
+    const result=await service.from('artprint_web_requests').update({status:to,agreed_price:price,manager_note:note.trim()}).eq('id',id).eq('organization_id',req.artprintOrg).eq('status',from).is('order_id',null).select('id').maybeSingle();
+    if(result.error)throw result.error;
+    if(!result.data)return res.status(409).json({success:false,error:'REQUEST_CHANGED'});
+    res.json({success:true});
+  }catch(e){console.error('[ARTPRINT_MANAGER_UPDATE]',String(e?.code||'UNAVAILABLE'));res.status(503).json({success:false,error:'UNAVAILABLE'})}
+});
+
 if (service && serviceKey) registerTelegramRoutes({ app, supabase: service, requireAdmin, serviceKey });
 
 app.post('/api/v1/mobile/auth/password', async (req, res, next) => {
