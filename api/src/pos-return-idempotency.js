@@ -191,10 +191,8 @@ async function reserve(req,key,sale){
     }
     const age=Date.now()-new Date(existing.updated_at||existing.created_at||0).getTime();
     if((existing.status==='PROCESSING'||existing.status==='UNKNOWN')&&age<45000)return{orgId,proceed:false,busy:true};
-    const update=await service.from('pos_return_operations').update({status:'PROCESSING',last_error:null,updated_at:new Date().toISOString()})
-      .eq('organization_id',orgId).eq('client_operation_id',key);
-    if(update.error)throw update.error;
-    return{orgId,proceed:true};
+    // Missing external evidence cannot establish that the previous write failed.
+    return{orgId,proceed:false,review:true};
   }
   const inserted=await service.from('pos_return_operations').insert({
     organization_id:orgId,
@@ -247,6 +245,8 @@ express.application.post=function patchedReturnPost(path,...handlers){
         orgId=reservation.orgId;
         if(reservation.cached)return res.status(200).json({...reservation.cached,idempotent_replay:true});
         if(reservation.busy)return res.status(409).json({success:false,error:'RETURN_SYNC_IN_PROGRESS',message:'Возврат уже синхронизируется. Повторите через несколько секунд.'});
+
+        if(reservation.review)return res.status(409).json({success:false,error:'RETURN_RECONCILIATION_REQUIRED',message:'Результат предыдущей отправки не подтверждён. Требуется сверка с МойСклад. Не повторяйте возврат.'});
 
         const originalJson=res.json.bind(res);
         let sent=false;
