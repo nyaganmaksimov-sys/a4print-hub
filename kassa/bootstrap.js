@@ -3,7 +3,7 @@
 
   // GitHub Pages is a supported standalone POS origin.
 
-  const VERSION='20261208-reconcile1';
+  const VERSION='20261208-report1';
   const $=id=>document.getElementById(id);
   const MOBILE=matchMedia('(max-width:980px)').matches;
   const ASSET_TIMEOUT=7000;
