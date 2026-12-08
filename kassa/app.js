@@ -91,7 +91,7 @@
           }
         }
         if(!r.ok){
-          const err=new Error(d.message||d.error||`HTTP ${r.status}`);
+          const err=new Error(d.message||d.error||`HTTP ${r.status}`);err.code=d.error||`HTTP_${r.status}`;
           // Fail over only for transient server errors on idempotent reads.
           if(safeRead&&r.status>=500){lastError=err;continue}
           throw err;
@@ -776,7 +776,7 @@
   }
 
   async function refreshQueue(){state.queue=(await DB.getAll('queue')).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));const chip=$('queueChip');chip.querySelector('span').textContent=`Очередь ${state.queue.length}`;chip.className='status-chip '+(state.queue.length?'warn':'ok');renderQueueList()}
-  function renderQueueList(){if(!state.queue.length){$('queueList').innerHTML='<div class="empty-grid">Очередь пуста. Все чеки синхронизированы.</div>';return}$('queueList').innerHTML=state.queue.map(x=>`<div class="queue-item ${x.last_error?'error':''}"><div class="row"><b>${new Date(x.created_at).toLocaleString('ru-RU')}</b><strong>${money(x.total)}</strong></div><small>${esc(x.operator_name||'Оператор')} · ${esc(x.payment_method||'')}</small><small>${x.stage==='backend_done'?'МойСклад: создан, сохраняем в HUB':'Ожидает отправки'}${x.last_error?` · ${esc(x.last_error)}`:''}</small></div>`).join('')}
+  function renderQueueList(){if(!state.queue.length){$('queueList').innerHTML='<div class="empty-grid">Очередь пуста. Все чеки синхронизированы.</div>';return}$('queueList').innerHTML=state.queue.map(x=>`<div class="queue-item ${x.last_error?'error':''}"><div class="row"><b>${new Date(x.created_at).toLocaleString('ru-RU')}</b><strong>${money(x.total)}</strong></div><small>${esc(x.operator_name||'Оператор')} · ${esc(x.payment_method||'')}</small><small>${x.stage==='backend_done'?'МойСклад: создан, сохраняем в HUB':x.reconciliation_required?'Требуется сверка — не повторять продажу':'Ожидает отправки'}${x.last_error?` · ${esc(x.last_error)}`:''}</small></div>`).join('')}
   function openQueue(){$('queueDrawer').classList.add('open');$('queueDrawer').setAttribute('aria-hidden','false');renderQueueList()}
   function closeQueue(){$('queueDrawer').classList.remove('open');$('queueDrawer').setAttribute('aria-hidden','true')}
 
@@ -791,17 +791,18 @@
       await refreshQueue();
       for(const sale of [...state.queue]){
         let current=sale;
+        if(Number(current.next_sync_at)>Date.now())continue;
         try{
           if(current.stage==='queued'){
             const d=await api('/api/v1/pos/sale',{method:'POST',body:JSON.stringify({items:current.items,payment_method:current.payment_method,customer_id:current.customer_id,operator_id:current.operator_id,client_operation_id:current.id})});
-            current={...current,stage:'backend_done',backend_result:d,tries:Number(current.tries||0)+1,last_error:null};await DB.put('queue',current);
+            current={...current,stage:'backend_done',backend_result:d,tries:Number(current.tries||0)+1,last_error:null,reconciliation_required:false,next_sync_at:null};await DB.put('queue',current);
           }
           if(current.stage==='backend_done'){
             const d=current.backend_result||{};
             await api('/api/v1/pos/sale/record',{method:'POST',body:JSON.stringify({rpc:'record_pos_sale',p_moysklad_sale_id:d.moysklad?.id,p_moysklad_sale_name:d.moysklad?.name||null,p_moysklad_shift_id:current.shift?.id||null,p_operator_id:current.operator_id||null,p_customer_id:current.customer_id||null,p_cash_account_id:current.cash_account_id||null,p_payment_method:current.payment_method,p_total:Number(d.sum??current.total),p_items:current.items})});
             await DB.put('receipts',{...current,id:current.id,stage:'done',synced_at:nowIso(),backend_result:d});await DB.del('queue',current.id);await DB.trimReceipts(100);
           }
-        }catch(e){current.tries=Number(current.tries||0)+1;current.last_error=friendly(e);await DB.put('queue',current);if(/AUTH_REQUIRED|INVALID_SESSION|401/i.test(String(e?.message||'')))break}
+        }catch(e){current.tries=Number(current.tries||0)+1;current.reconciliation_required=Boolean(current.reconciliation_required)||e?.code==='SALE_RECONCILIATION_REQUIRED';current.next_sync_at=Date.now()+(current.reconciliation_required?300000:Math.min(120000,15000*2**Math.min(current.tries-1,3)));current.last_error=current.reconciliation_required?'Требуется сверка с МойСклад. Не создавайте повторную продажу.':friendly(e);await DB.put('queue',current);if(/AUTH_REQUIRED|INVALID_SESSION|401/i.test(String(e?.message||'')))break}
       }
     }finally{state.syncing=false;await refreshQueue()}
   }
