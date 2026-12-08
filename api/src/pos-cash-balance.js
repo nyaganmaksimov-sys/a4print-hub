@@ -1,7 +1,7 @@
 import express from 'express';
 import { createClient } from '@supabase/supabase-js';
 import { calculateCashBalance, setCashBaseline } from './pos-cash-ledger.js';
-import { requireMoySkladOrganization, moySkladTenantError } from './pos-moysklad-tenant.js';
+import { requireMoySkladOrganization, moySkladTenantError, configuredMoySkladOrganizationCode } from './pos-moysklad-tenant.js';
 
 const token=process.env.MOYSKLAD_TOKEN;
 const supabaseUrl=process.env.SUPABASE_URL;
@@ -47,7 +47,9 @@ async function getCashBalance(){
   if(balanceInFlight)return balanceInFlight;
 
   balanceInFlight=(async()=>{
-    const result=await calculateCashBalance({token,service});
+    const tenant=await requireMoySkladOrganization({service,posApp:true});
+    if(!tenant.ok)throw Error('POS_ORGANIZATION_REQUIRED');
+    const result=await calculateCashBalance({token,service,organizationId:tenant.organization.id});
     const at=Date.now();
     balanceCache={at,result};
     return{...result,cached:false,calculated_at:new Date(at).toISOString()};
@@ -61,12 +63,19 @@ function sum(rows,field){return (rows||[]).reduce((total,row)=>total+Number(row?
 
 async function calculateDatabaseCashBalance(){
   if(!service)throw new Error('DATABASE_NOT_CONFIGURED');
-  const {data:baseline,error:bErr}=await service
+  const {data:org,error:orgErr}=await service.from('organizations').select('id').eq('code',configuredMoySkladOrganizationCode()).eq('is_active',true).maybeSingle();
+  if(orgErr)throw orgErr;
+  if(!org?.id)throw Error('POS_ORGANIZATION_REQUIRED');
+  const orgId=org.id;
+  const shiftResult=await service.from('pos_shift_sessions').select('moysklad_shift_id,moysklad_shift_name,store_id,store_name,opened_at,status').eq('organization_id',orgId).order('opened_at',{ascending:false}).limit(1).maybeSingle();
+  if(shiftResult.error)throw shiftResult.error;
+  const anchor=shiftResult.data;
+  const {data:baseline,error:bErr}=anchor?.store_id?await service
     .from('pos_cash_balance_state')
     .select('store_id,store_name,baseline_amount,baseline_at,updated_at')
-    .order('updated_at',{ascending:false})
-    .limit(1)
-    .maybeSingle();
+    .eq('organization_id',orgId)
+    .eq('store_id',anchor.store_id)
+    .maybeSingle():{data:null,error:null};
   if(bErr)throw bErr;
   if(!baseline){
     return{available:false,requires_baseline:true,source:'BASELINE_REQUIRED',store:null,shift:null,cash:null,cached:false,provisional:true};
@@ -75,17 +84,20 @@ async function calculateDatabaseCashBalance(){
   const after=baseline.baseline_at;
   const fields='total,payment_method,sold_at,created_at';
   const returnFields='amount,payment_method,returned_at,created_at';
-  const [salesTimed,salesUntimed,returnsTimed,returnsUntimed,ops,shiftResult]=await Promise.all([
-    service.from('pos_sales').select(fields).gte('sold_at',after),
-    service.from('pos_sales').select(fields).is('sold_at',null).gte('created_at',after),
-    service.from('pos_returns').select(returnFields).gte('returned_at',after),
-    service.from('pos_returns').select(returnFields).is('returned_at',null).gte('created_at',after),
-    service.from('pos_cash_operations').select('operation_type,amount,created_at').gte('created_at',after),
-    service.from('pos_shift_sessions').select('moysklad_shift_id,moysklad_shift_name,store_id,store_name,opened_at').eq('status','OPEN').order('opened_at',{ascending:false}).limit(1).maybeSingle()
+  const stores=await service.from('pos_shift_sessions').select('store_id').eq('organization_id',orgId).not('store_id','is',null);
+  if(stores.error)throw stores.error;
+  if((stores.data||[]).length>=1000||new Set((stores.data||[]).map(x=>x.store_id)).size!==1)throw Error('CASH_STORE_RECONCILIATION_REQUIRED');
+  const [salesTimed,salesUntimed,returnsTimed,returnsUntimed,ops]=await Promise.all([
+    service.from('pos_sales').select(fields).eq('organization_id',orgId).gt('sold_at',after),
+    service.from('pos_sales').select(fields).eq('organization_id',orgId).is('sold_at',null).gt('created_at',after),
+    service.from('pos_returns').select(returnFields).eq('organization_id',orgId).gt('returned_at',after),
+    service.from('pos_returns').select(returnFields).eq('organization_id',orgId).is('returned_at',null).gt('created_at',after),
+    service.from('pos_cash_operations').select('operation_type,amount,created_at').eq('organization_id',orgId).gt('created_at',after)
   ]);
 
-  for(const result of [salesTimed,salesUntimed,returnsTimed,returnsUntimed,ops,shiftResult]){
+  for(const result of [salesTimed,salesUntimed,returnsTimed,returnsUntimed,ops]){
     if(result.error)throw result.error;
+    if((result.data||[]).length>=1000)throw Error('CASH_LEDGER_PAGINATION_REQUIRED');
   }
 
   const sales=[...(salesTimed.data||[]),...(salesUntimed.data||[])].filter(x=>isCash(x.payment_method));
@@ -97,7 +109,7 @@ async function calculateDatabaseCashBalance(){
   const cashReturns=sum(returns,'amount');
   const delta=cashSales+cashIn-cashReturns-cashOut;
   const cash=Number(baseline.baseline_amount)+delta;
-  const shift=shiftResult.data||null;
+  const shift=anchor?.status==='OPEN'?anchor:null;
 
   return{
     available:true,
@@ -197,7 +209,8 @@ express.application.listen=function patchedCashBalanceListen(...args){
         const amount=Number(req.body?.amount);
         if(!Number.isFinite(amount)||amount<0)return res.status(400).json({success:false,error:'INVALID_AMOUNT',message:'Укажите фактическую сумму наличных в кассе.'});
         if(amount>10000000)return res.status(400).json({success:false,error:'AMOUNT_TOO_LARGE',message:'Слишком большая сумма.'});
-        const result=await setCashBaseline({token,service,amount,userId:ctx.profile.id});
+        const result=await setCashBaseline({token,service,amount,userId:ctx.profile.id,organizationId:tenant.organization.id});
+        localBalanceCache=null;
         const at=Date.now();
         balanceCache={at,result};
         return res.json({success:true,...result,cached:false,calculated_at:new Date(at).toISOString(),updated_at:new Date().toISOString()});
