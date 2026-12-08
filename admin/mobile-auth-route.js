@@ -1,6 +1,9 @@
 (async()=>{
   const mobile=window.matchMedia?.('(max-width:900px)').matches||/android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent||'');
   if(!mobile)return;
+  // Project Pages serves HUB under /a4print-hub/. Keep its login in the
+  // admin flow rather than sending users to the custom-domain mobile shell.
+  if(new URL('../',location.href).pathname!=='/')return;
 
   const cfg=window.A4PRINT_CONFIG||{};
   const SUPABASE_URL=String(cfg.supabaseUrl||'').replace(/\/$/,'');
