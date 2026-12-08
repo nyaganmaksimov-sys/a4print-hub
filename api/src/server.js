@@ -637,6 +637,9 @@ app.get('/api/v1/pos/reconciliation/external',requireAdmin,async(req,res,next)=>
     if(!token)return res.status(503).json({success:false,error:'MOYSKLAD_NOT_CONFIGURED'});
     const filter=reconciliationFilter(req.query);
     if(!filter)return res.status(400).json({success:false,error:'INVALID_RECONCILIATION_FILTER'});
+    const pageRaw=req.query.page??'1';
+    if(typeof pageRaw!=='string'||!/^\d{1,5}$/.test(pageRaw)||Number(pageRaw)<1)return res.status(400).json({success:false,error:'INVALID_PAGE'});
+    const page=Number(pageRaw),offset=(page-1)*3;
     if(externalReconciliationRunning||Date.now()-externalReconciliationLastAt<60000)return res.status(429).json({success:false,error:'RECONCILIATION_THROTTLED'});
     externalReconciliationRunning=true;
     externalReconciliationLastAt=Date.now();
@@ -649,18 +652,18 @@ app.get('/api/v1/pos/reconciliation/external',requireAdmin,async(req,res,next)=>
       const rows=[],coverage=[];
       for(const [kind,table,key,fields,date,entity] of specs){
         if(filter.kind!=='all'&&filter.kind!==kind)continue;
-        let query=supabase.from(table).select(key+','+fields,{count:'exact'}).eq('organization_id',tenant.organization.id).not(key,'is',null);
+        let query=supabase.from(table).select('id,'+key+','+fields,{count:'exact'}).eq('organization_id',tenant.organization.id).not(key,'is',null);
         if(filter.from)query=query.gte(date,filter.from).lt(date,filter.to);
-        const result=await query.order(date,{ascending:false,nullsFirst:false}).order('id',{ascending:false}).limit(3);
+        const result=await query.order(date,{ascending:false,nullsFirst:false}).order('id',{ascending:false}).range(offset,offset+2);
         if(result.error)throw result.error;
-        coverage.push({kind,total:result.count,inspected:(result.data||[]).length});
+        coverage.push({kind,total:result.count,inspected:(result.data||[]).length,offset});
         for(const local of result.data||[]){
           const type=entity||(local.operation_type==='CASH_IN'?'retaildrawercashin':local.operation_type==='CASH_OUT'?'retaildrawercashout':null);
           const checked=type?await inspectDocument({token,local,kind,id:local[key],entity:type}):{status:'UNVERIFIED'};
-          rows.push({kind,external_id:local[key],...checked});
+          rows.push({kind,ledger_id:local.id,external_id:local[key],...checked});
         }
       }
-      return res.json({success:true,partial:coverage.some(x=>x.total!==x.inspected),limit_per_kind:3,filter,coverage,summary:summarizeReconciliation(rows),checked_at:new Date().toISOString(),operations:rows});
+      return res.json({success:true,partial:coverage.some(x=>x.total!==x.inspected),page,has_more:coverage.some(x=>x.total>offset+x.inspected&&x.inspected>0),limit_per_kind:3,filter,coverage,summary:summarizeReconciliation(rows),checked_at:new Date().toISOString(),operations:rows});
     }finally{externalReconciliationRunning=false}
   }catch(e){next(e)}
 });
