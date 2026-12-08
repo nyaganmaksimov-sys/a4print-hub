@@ -49,3 +49,26 @@ async function load(){
  finally{clearTimeout(timer);busy=false;$('refresh').disabled=false;}
 }
 $('refresh').addEventListener('click',load);load();
+
+const externalButton=$('externalCheck');
+externalButton.addEventListener('click',async()=>{
+ externalButton.disabled=true;const status=$('externalStatus');const rows=$('externalRows');rows.replaceChildren();
+ status.textContent='Проверяем последние документы…';
+ try{
+  const {data:{session}}=await supabase.auth.getSession();
+  if(!session)throw Error('AUTH_REQUIRED');
+  const response=await fetch(endpoint+'/external',{cache:'no-store',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(90000)});
+  if(response.status===429){status.textContent='Повторите проверку не раньше чем через минуту.';return}
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const data=await response.json();
+  const names={MATCH:'Совпадает',MISMATCH:'Расхождение',NOT_FOUND:'Не найден (HTTP 404)',UNAVAILABLE:'Недоступен',UNVERIFIED:'Не подтверждено'};
+  for(const item of data.operations||[]){
+   const tr=document.createElement('tr');
+   for(const value of [labels[item.kind],item.external_id,names[item.status]||item.status,item.local_amount,item.external_amount]){
+    const td=document.createElement('td');td.textContent=String(value??'—');tr.append(td);
+   }rows.append(tr);
+  }
+  status.textContent='Проверено '+(data.operations||[]).length+' документов. Выборочная проверка, не полный аудит.';
+ }catch{status.textContent='Проверка недоступна. Финансовые документы не изменены.'}
+ finally{externalButton.disabled=false}
+});
