@@ -41,12 +41,24 @@
     return new Promise((resolve,reject)=>{const r=s.get(key);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error)});
   }
   async function put(name,value){
-    const s=await store(name,'readwrite');
-    return new Promise((resolve,reject)=>{const r=s.put(value);r.onsuccess=()=>resolve(value);r.onerror=()=>reject(r.error)});
+    const db=await open();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction(name,'readwrite');
+      tx.oncomplete=()=>resolve(value);
+      tx.onerror=()=>reject(tx.error||new Error('IndexedDB write failed'));
+      tx.onabort=()=>reject(tx.error||new Error('IndexedDB write aborted'));
+      tx.objectStore(name).put(value);
+    });
   }
   async function del(name,key){
-    const s=await store(name,'readwrite');
-    return new Promise((resolve,reject)=>{const r=s.delete(key);r.onsuccess=()=>resolve();r.onerror=()=>reject(r.error)});
+    const db=await open();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction(name,'readwrite');
+      tx.oncomplete=()=>resolve();
+      tx.onerror=()=>reject(tx.error||new Error('IndexedDB delete failed'));
+      tx.onabort=()=>reject(tx.error||new Error('IndexedDB delete aborted'));
+      tx.objectStore(name).delete(key);
+    });
   }
   async function replaceAll(name,rows){
     const db=await open();
