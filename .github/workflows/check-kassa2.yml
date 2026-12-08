@@ -93,6 +93,8 @@ jobs:
           node --check api/src/boot.js
           node --check api/src/server.js
           node --check api/src/pos-build-marker.js
+      - name: Test safe shift mutations
+        run: node --test api/test/pos-shift-safe-open.test.js
       - name: Test reconciliation backoff
         run: node --test api/test/kassa-reconciliation-backoff.test.js
       - name: Test durable local queue
