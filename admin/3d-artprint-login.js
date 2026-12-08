@@ -2,9 +2,12 @@ const params=new URLSearchParams(location.search);
 const requested=params.get('returnTo')||'./3d-artprint.html';
 const target=new URL(requested,location.href);
 const returnTo=target.origin===location.origin&&/\/admin\/3d-artprint(?:-workspace)?\.html$/.test(target.pathname)?target.pathname+target.search+target.hash:new URL('./3d-artprint.html',location.href).pathname;
-const existingLogin=document.getElementById('existingLogin');if(existingLogin)existingLogin.href='./login.html?returnTo='+encodeURIComponent(returnTo);
 const form=document.getElementById('employeeLogin'),message=document.getElementById('message'),button=document.getElementById('submit');
 const config=window.A4PRINT_CONFIG||{};
+const LOGIN_KEY='a4print_artprint_remembered_login';
+const rememberLogin=document.getElementById('rememberLogin');
+try{const saved=localStorage.getItem(LOGIN_KEY);if(saved&&/^[a-z][a-z0-9._-]{2,31}$/.test(saved))form.elements.login.value=saved;}catch{}
+rememberLogin?.addEventListener('change',()=>{if(!rememberLogin.checked)try{localStorage.removeItem(LOGIN_KEY)}catch{}});
 const create=window.supabase?.createClient;
 if(!create){message.textContent='Модуль входа недоступен. Обновите страницу.'}
 else{
@@ -31,6 +34,7 @@ else{
    if(profileResult.error||profile?.status!=='ACTIVE'||profile?.department?.organization?.code!=='3DARTPRINT'){
     await db.auth.signOut();throw Error('Нет активного доступа к 3D-ARTPRINT');
    }
+   try{if(rememberLogin?.checked)localStorage.setItem(LOGIN_KEY,login);else localStorage.removeItem(LOGIN_KEY)}catch{}
    location.replace(returnTo);
   }catch(error){message.textContent=error?.message||'Ошибка входа';button.disabled=false}
  });
