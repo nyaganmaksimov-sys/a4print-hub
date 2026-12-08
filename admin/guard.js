@@ -13,7 +13,7 @@ async function loadLocalSupabase() {
       return;
     }
     const script = document.createElement('script');
-    script.src = '/admin/vendor/supabase.js?v=20260905-1';
+    script.src = new URL('./vendor/supabase.js?v=20260905-1', import.meta.url).href;
     script.dataset.a4SupabaseLocal = '1';
     script.onload = resolve;
     script.onerror = () => reject(new Error('Не удалось загрузить модуль авторизации.'));
@@ -62,7 +62,7 @@ const supportAllowedPages = new Set(['support.html','help.html','profile.html'])
 
 function mobileLogin(reason='session') {
   const ret = location.pathname + location.search + location.hash;
-  location.replace(`/mobile/?login=1&reason=${encodeURIComponent(reason)}&return=${encodeURIComponent(ret)}`);
+  location.replace(new URL(`../mobile/?login=1&reason=${encodeURIComponent(reason)}&return=${encodeURIComponent(ret)}`, import.meta.url).href);
 }
 function login(reason='session') {
   if (mobileContext) mobileLogin(reason);
@@ -118,7 +118,7 @@ if (!publicPages.has(page)) {
         window.__A4_CURRENT_ROLES__ = roleData;
         window.dispatchEvent(new CustomEvent('a4:roles-ready', { detail: { roles: roleData } }));
         if (supportOnly && !supportAllowedPages.has(page)) {
-          location.replace(`/admin/support.html${mobileContext?'?mobile=1':''}`);
+          location.replace(new URL(`./support.html${mobileContext?'?mobile=1':''}`, import.meta.url).href);
         }
       }
     } catch (e) {
