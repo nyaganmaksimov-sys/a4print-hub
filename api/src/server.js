@@ -568,6 +568,38 @@ app.get('/api/v1/pos/operators', requirePosUser, async(req,res,next)=>{
   }catch(e){next(e)}
 });
 
+// Read-only reconciliation journal. Never expose raw errors or stored responses.
+app.get('/api/v1/pos/reconciliation', requireAdmin, async(req,res,next)=>{
+  try{
+    res.set('Cache-Control','no-store');
+    const profile=req.authProfile||await operatorProfile(req.authUser?.id);
+    if(!profile||profile.is_active!==true||!profile.organization_id)
+      return res.status(403).json({success:false,error:'ADMIN_ORGANIZATION_REQUIRED'});
+    const tenant=await requireMoySkladOrganization({service:supabase,organizationId:profile.organization_id,posApp:false});
+    if(!tenant.ok)return moySkladTenantError(res,tenant);
+    const orgId=tenant.organization.id;
+    const specs=[
+      ['sale','pos_sale_operations','moysklad_sale_id'],
+      ['return','pos_return_operations','moysklad_return_id'],
+      ['cash','pos_cash_operation_requests','moysklad_operation_id']
+    ];
+    const results=await Promise.all(specs.map(async([kind,table,external])=>{
+      const fields='client_operation_id,status,created_at,updated_at,'+external+(kind==='cash'?',operation_type':'');
+      const {data,error,count}=await supabase.from(table).select(fields,{count:'exact'})
+        .eq('organization_id',orgId).neq('status','SYNCED')
+        .order('updated_at',{ascending:false}).limit(100);
+      if(error)throw error;
+      return {kind,count,rows:(data||[]).map(row=>({
+        kind,operation_type:row.operation_type||kind,client_operation_id:row.client_operation_id,
+        status:row.status,created_at:row.created_at,updated_at:row.updated_at,
+        external_id:row[external]||null
+      }))};
+    }));
+    res.json({success:true,counts:Object.fromEntries(results.map(x=>[x.kind,x.count])),
+      operations:results.flatMap(x=>x.rows).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))});
+  }catch(e){next(e)}
+});
+
 app.get('/api/v1/pos/reports/dashboard', requirePosUser, async(req,res,next)=>{
   try{
     const from=cleanText(req.query.from,60),to=cleanText(req.query.to,60);
