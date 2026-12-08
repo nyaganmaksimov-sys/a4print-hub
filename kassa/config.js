@@ -1,7 +1,7 @@
 window.A4PRINT_CONFIG={
   supabaseUrl:'https://qgakliolffnwkymoqvzn.supabase.co',
   supabasePublishableKey:'sb_publishable_WbZxATu_lxqWF21jR_qFag_fcEeVIMu',
-  apiBaseUrl:'https://api.a4print-hub.ru'
+  apiBaseUrl:location.hostname.toLowerCase().endsWith('.github.io')?'https://a4print-hub-api.onrender.com':'https://api.a4print-hub.ru'
 };
 
 // Jarvis voice/assistant modules stay off until A4-owned infrastructure is ready.
@@ -36,8 +36,8 @@ window.A4SupabaseFetch=async function a4KassaSupabaseFetch(input,init){
   }
 
   const allowedBases=[
-    'https://api.a4print-hub.ru',
     String(cfg.apiBaseUrl||'').replace(/\/$/,''),
+    'https://api.a4print-hub.ru',
     'https://a4print-hub-api.onrender.com'
   ].filter((v,i,a)=>v&&a.indexOf(v)===i);
   const preferred=String(window.A4KassaApiPreferred||'');
