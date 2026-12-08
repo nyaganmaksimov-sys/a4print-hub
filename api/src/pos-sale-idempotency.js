@@ -107,9 +107,10 @@ async function reserve(req,clientOperationId){
     if(recovered)return{proceed:false,orgId,cached:recovered};
     const age=Date.now()-new Date(existing.updated_at||existing.created_at||0).getTime();
     if((existing.status==='PROCESSING'||existing.status==='UNKNOWN')&&age<45000)return{proceed:false,orgId,busy:true};
-    const {error}=await service.from('pos_sale_operations').update({status:'PROCESSING',last_error:null,updated_at:new Date().toISOString()}).eq('organization_id',orgId).eq('client_operation_id',clientOperationId);
-    if(error)throw error;
-    return{proceed:true,orgId};
+    // An absent marker is not proof that the external write never happened.
+    // The lookup can fail or miss an older document. Never re-submit an
+    // existing operation automatically after an ambiguous outcome.
+    return{proceed:false,orgId,review:true};
   }
 
   const {error}=await service.from('pos_sale_operations').insert({
@@ -144,6 +145,8 @@ express.application.post=function patchedSalePost(path,...handlers){
         orgId=reservation.orgId;
         if(reservation.cached)return res.json({...reservation.cached,idempotent:true});
         if(reservation.busy)return res.status(409).json({success:false,error:'SALE_SYNC_IN_PROGRESS',message:'Чек уже синхронизируется. Повтор будет выполнен автоматически.'});
+
+        if(reservation.review)return res.status(409).json({success:false,error:'SALE_RECONCILIATION_REQUIRED',message:'Результат предыдущей отправки не подтверждён. Чек сохранён для сверки с МойСклад. Не создавайте повторную продажу.'});
 
         const originalJson=res.json.bind(res);
         let sent=false;
