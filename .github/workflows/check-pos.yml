@@ -69,6 +69,8 @@ jobs:
           node --check api/src/mobile-proxy.js
           node --check api/src/moysklad.js
           node --check api/src/pos-sale-idempotency.js
+      - name: Test ambiguous sale replay protection
+        run: node --test api/test/pos-sale-uncertain-replay.test.js
       - name: Validate manifest
         run: node -e "JSON.parse(require('fs').readFileSync('pos/manifest.webmanifest','utf8')); console.log('POS manifest ok')"
       - name: Verify POS wiring
