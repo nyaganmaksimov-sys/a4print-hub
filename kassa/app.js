@@ -114,50 +114,22 @@
     return sessionRefreshPromise;
   }
 
-  async function backendPasswordLogin(email,password){
-    let serverError=null,serverSession=null;
-    for(const base of API_BASES){
-      const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);
-      try{
-        const r=await fetch(`${base}/api/v1/mobile/auth/password`,{
-          method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},
-          body:JSON.stringify({email,password}),cache:'no-store',signal:controller.signal
-        });
-        const d=await r.json().catch(()=>({}));
-        if(r.ok&&d?.success&&d?.session?.access_token&&d?.session?.refresh_token){
-          serverSession=d.session;window.A4KassaApiPreferred=base;break;
-        }
-        const err=new Error(d.message||d.error||`HTTP ${r.status}`);err.status=r.status;
-        if(r.status>=400&&r.status<500&&r.status!==408&&r.status!==429)throw err;
-        serverError=err;
-      }catch(e){
-        if(e?.status>=400&&e?.status<500&&e?.status!==408&&e?.status!==429)throw e;
-        serverError=e;
-      }finally{clearTimeout(timer)}
-    }
-    if(serverSession){
-      try{
-        const s=await supabase.auth.setSession({access_token:serverSession.access_token,refresh_token:serverSession.refresh_token});
-        if(s.error)throw s.error;
-        if(!s.data?.session)throw new Error('Сессия не сохранена.');
-        return s.data.session;
-      }catch(error){
-        console.warn('KASSA session activation failed',String(error?.message||error));
-        throw new Error('Пароль принят сервером, но касса не смогла активировать сессию: '+String(error?.message||error));
-      }
-    }
+  async function backendPasswordLogin(login,password){
+    if(!/^[a-z][a-z0-9._-]{2,31}$/.test(login))throw new Error('Укажите корректный логин.');
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
     try{
-      const direct=await supabase.auth.signInWithPassword({email,password});
-      if(direct.error)throw direct.error;
-      return direct.data.session;
-    }catch(error){
-      const first=String(serverError?.message||'').slice(0,180);
-      const second=String(error?.message||error).slice(0,180);
-      console.warn('KASSA login routes unavailable',{primary:first,secondary:second});
-      if(/fetch|network|timeout|abort|failed|socket/i.test(first+' '+second))
-        throw new Error('Не удалось подключиться к серверу входа: '+(first||second)+'.');
-      throw error;
-    }
+      const response=await nativeFetch('https://a4print-hub-api.onrender.com/api/v1/hub/auth/username',{
+        method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},
+        body:JSON.stringify({login,password}),cache:'no-store',credentials:'omit',signal:controller.signal
+      });
+      const d=await response.json().catch(()=>({}));
+      if(response.status===401)throw new Error('Неверный логин или пароль либо доступ отключён.');
+      if(response.status===429)throw new Error('Слишком много попыток. Повторите позже.');
+      if(!response.ok||!d.success||!d.session?.access_token||!d.session?.refresh_token)throw new Error('Сервис входа временно недоступен.');
+      const result=await supabase.auth.setSession({access_token:d.session.access_token,refresh_token:d.session.refresh_token});
+      if(result.error||!result.data?.session)throw new Error('Не удалось активировать сессию кассы.');
+      return result.data.session;
+    }finally{clearTimeout(timer)}
   }
 
   async function checkAccess(){
@@ -280,15 +252,11 @@
       if(!state.session)throw new Error('Сессия не создана.');
       await checkAccess();
       if(!state.isAdmin)throw new Error('Для общей учётной записи кассы нужны права администратора.');
+      try{if($('rememberLogin').checked)localStorage.setItem('a4_kassa_remembered_login',$('loginEmail').value.trim().toLowerCase());else localStorage.removeItem('a4_kassa_remembered_login')}catch{}
+      $('loginPassword').value='';
       await showStaffLogin();
     }catch(e2){showAuth(friendly(e2,'Не удалось войти.'))}
     finally{$('loginSubmit').disabled=false;$('loginSubmit').textContent='Войти'}
-  }
-
-  async function googleLogin(){
-    $('loginError').textContent='';$('googleLogin').disabled=true;
-    try{const redirectTo=new URL('./',location.href).href;const r=await supabase.auth.signInWithOAuth({provider:'google',options:{redirectTo}});if(r.error)throw r.error}
-    catch(e){$('loginError').textContent=friendly(e,'Не удалось открыть Google.');$('googleLogin').disabled=false}
   }
 
   function authStorageKey(k){k=String(k||'');return /^sb-.*-auth-token$/i.test(k)||/^a4print_mobile_(access|refresh|expires)$/i.test(k)||k==='a4print_auth_return_to'}
@@ -855,7 +823,9 @@
   }
 
   function bind(){
-    $('loginForm').addEventListener('submit',loginSubmit);$('googleLogin').onclick=googleLogin;$('logout').onclick=logout;
+    $('loginForm').addEventListener('submit',loginSubmit);$('logout').onclick=logout;
+    try{const saved=localStorage.getItem('a4_kassa_remembered_login');if(saved&&/^[a-z][a-z0-9._-]{2,31}$/.test(saved))$('loginEmail').value=saved}catch{}
+    $('rememberLogin').addEventListener('change',()=>{if(!$('rememberLogin').checked)try{localStorage.removeItem('a4_kassa_remembered_login')}catch{}});
     $('staffLoginSubmit').onclick=staffPinLogin;$('staffPin').addEventListener('keydown',e=>{if(e.key==='Enter')staffPinLogin()});$('staffBootstrapSave').onclick=bootstrapAdminPin;
     document.querySelectorAll('[data-pin-digit]').forEach(b=>b.onclick=()=>{$('staffPin').value=($('staffPin').value+b.dataset.pinDigit).slice(0,8);$('staffPin').focus()});$('staffPinClear').onclick=()=>{$('staffPin').value='';$('staffPin').focus()};$('staffPinBack').onclick=()=>{$('staffPin').value=$('staffPin').value.slice(0,-1);$('staffPin').focus()};
     $('search').oninput=()=>{state.search=$('search').value;filterCatalog()};$('search').onkeydown=e=>{if(e.key==='Enter'){const exact=state.filtered.filter(x=>[x.barcode,x.article,x.sku].filter(Boolean).some(v=>String(v).toLowerCase()===state.search.trim().toLowerCase()));if(exact.length===1){addToCart(exact[0].id);$('search').select()}}};
