@@ -53,11 +53,15 @@ $('refresh').addEventListener('click',load);load();
 const externalButton=$('externalCheck');
 externalButton.addEventListener('click',async()=>{
  externalButton.disabled=true;const status=$('externalStatus');const rows=$('externalRows');rows.replaceChildren();
- status.textContent='Проверяем последние документы…';
+ status.textContent='Проверяем выбранные документы…';
+ $('externalSummary').textContent='';
  try{
   const {data:{session}}=await supabase.auth.getSession();
   if(!session)throw Error('AUTH_REQUIRED');
-  const response=await fetch(endpoint+'/external',{cache:'no-store',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(90000)});
+  const params=new URLSearchParams({kind:$('externalKind').value});
+  const from=$('externalFrom').value,to=$('externalTo').value;
+  if(from||to){if(!from||!to||from>to){status.textContent='Укажите корректные даты начала и окончания.';return}params.set('from',from);params.set('to',to)}
+  const response=await fetch(endpoint+'/external?'+params,{cache:'no-store',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(90000)});
   if(response.status===429){status.textContent='Повторите проверку не раньше чем через минуту.';return}
   if(!response.ok)throw Error('HTTP '+response.status);
   const data=await response.json();
@@ -68,7 +72,13 @@ externalButton.addEventListener('click',async()=>{
     const td=document.createElement('td');td.textContent=String(value??'—');tr.append(td);
    }rows.append(tr);
   }
-  status.textContent='Проверено '+(data.operations||[]).length+' документов. Выборочная проверка, не полный аудит.';
+  const coverage=Array.isArray(data.coverage)?data.coverage:[];
+  status.textContent=coverage.length?coverage.map(x=>(labels[x.kind]||x.kind)+': '+x.inspected+' из '+(x.total??'—')).join(' · ')+(data.partial?' · Частичная выборка.':' · Все связанные документы выборки.'):'Проверено '+(data.operations||[]).length+' документов. Выборочная проверка.';
+  const summary=data.summary;
+  if(summary){
+   const c=summary.status_counts||{};
+   $('externalSummary').textContent='Совпало: '+(c.MATCH??0)+' · Расхождения: '+(c.MISMATCH??0)+' · Не найдено: '+(c.NOT_FOUND??0)+' · Недоступно/не подтверждено: '+((c.UNAVAILABLE??0)+(c.UNVERIFIED??0))+' · Сумма абсолютных денежных расхождений: '+(summary.amount_compared?Number(summary.absolute_amount_difference).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽':'не определена')+' (только '+summary.amount_compared+' документов с двумя известными суммами).';
+  }
  }catch{status.textContent='Проверка недоступна. Финансовые документы не изменены.'}
  finally{externalButton.disabled=false}
 });
