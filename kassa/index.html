@@ -20,12 +20,11 @@
     <div class="auth-card">
       <div class="brand-row brandbook-auth"><img src="./assets/a4-kassa-logo.webp" alt="A4-Касса"><span>рабочее место кассира · 2.1</span></div>
       <div class="auth-copy"><h1>Вход в кассу</h1><p>Продажи сохраняются локально и синхронизируются с A4PRINT HUB и МойСклад.</p></div>
-      <button id="googleLogin" class="btn google" type="button">Войти через Google</button>
-      <div class="or"><span>или по email</span></div>
+      
       <form id="loginForm">
-        <label>Email<input id="loginEmail" type="email" autocomplete="username" required placeholder="name@company.ru"></label>
+        <label>Логин<input id="loginEmail" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="Введите логин"></label>
         <label>Пароль<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="••••••••"></label>
-        <div id="loginError" class="form-error"></div>
+        <label style="display:flex;align-items:center;gap:8px"><input id="rememberLogin" type="checkbox" checked style="width:auto">Запомнить логин</label><div id="loginError" class="form-error"></div>
         <button id="loginSubmit" class="btn primary wide" type="submit">Войти</button>
       </form>
       <div class="auth-foot">А4-Принт · A4PRINT HUB</div>
@@ -178,6 +177,6 @@
     .held-actions button:first-child{background:#087f8c;color:white;border-color:#087f8c}
     .held-empty{color:#64748b}
   </style>
-    <script src="./bootstrap.js?v=20261101-staff-pin1"></script>
+    <script src="./bootstrap.js?v=20261208-username1"></script>
 </body>
 </html>
