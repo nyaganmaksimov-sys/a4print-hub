@@ -595,7 +595,29 @@ app.get('/api/v1/pos/reconciliation', requireAdmin, async(req,res,next)=>{
         external_id:row[external]||null
       }))};
     }));
-    res.json({success:true,counts:Object.fromEntries(results.map(x=>[x.kind,x.count])),
+    // Compare confirmed external IDs with the local ledger. Bounded inspection
+    // is explicitly labeled; never infer that a missing local row means the
+    // external financial document is missing or can be replayed.
+    const ledgerTables={sale:'pos_sales',return:'pos_returns',cash:'pos_cash_operations'};
+    const coverage=await Promise.all(specs.map(async([kind,table,external])=>{
+      const confirmed=await supabase.from(table).select('client_operation_id,'+external,{count:'exact'})
+        .eq('organization_id',orgId).eq('status','SYNCED').order('updated_at',{ascending:false}).order('client_operation_id').limit(500);
+      if(confirmed.error)throw confirmed.error;
+      const rows=confirmed.data||[];
+      const ids=[...new Set(rows.map(row=>row[external]).filter(Boolean))];
+      const present=new Set();
+      for(let offset=0;offset<ids.length;offset+=50){
+        const found=await supabase.from(ledgerTables[kind]).select(external)
+          .eq('organization_id',orgId).in(external,ids.slice(offset,offset+50));
+        if(found.error)throw found.error;
+        for(const row of found.data||[])present.add(row[external]);
+      }
+      const missing=rows.filter(row=>!row[external]||!present.has(row[external]));
+      return {kind,confirmed_total:confirmed.count,checked:rows.length,missing:missing.length,
+        complete:confirmed.count===rows.length,
+        examples:missing.slice(0,20).map(row=>({client_operation_id:row.client_operation_id,external_id:row[external]||null}))};
+    }));
+    res.json({success:true,ledger_coverage:coverage,counts:Object.fromEntries(results.map(x=>[x.kind,x.count])),
       operations:results.flatMap(x=>x.rows).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))});
   }catch(e){next(e)}
 });
