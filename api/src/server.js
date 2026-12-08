@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { syncMoySkladCatalog, fetchMoySkladStock, createRetailSale, createRetailReturn, repairMoySkladSaleItems, getRetailShiftStatus, openRetailShift, closeRetailShift } from './moysklad.js';
 import { requireMoySkladOrganization, moySkladTenantError } from './pos-moysklad-tenant.js';
+import { inspectDocument } from './pos-external-reconciliation.js';
 import { registerPosMoySkladInvoices } from './pos-invoices.js';
 
 const app = express();
@@ -619,6 +620,42 @@ app.get('/api/v1/pos/reconciliation', requireAdmin, async(req,res,next)=>{
     }));
     res.json({success:true,ledger_coverage:coverage,counts:Object.fromEntries(results.map(x=>[x.kind,x.count])),
       operations:results.flatMap(x=>x.rows).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))});
+  }catch(e){next(e)}
+});
+
+// Explicit, bounded read-only check. No write or replay is permitted.
+let externalReconciliationRunning=false;
+let externalReconciliationLastAt=0;
+app.get('/api/v1/pos/reconciliation/external',requireAdmin,async(req,res,next)=>{
+  res.set('Cache-Control','no-store');
+  try{
+    const profile=req.authProfile||await operatorProfile(req.authUser?.id);
+    if(!profile||profile.is_active!==true||!profile.organization_id)return res.status(403).json({success:false,error:'ADMIN_ORGANIZATION_REQUIRED'});
+    const tenant=await requireMoySkladOrganization({service:supabase,organizationId:profile.organization_id,posApp:false});
+    if(!tenant.ok)return moySkladTenantError(res,tenant);
+    const token=process.env.MOYSKLAD_TOKEN;
+    if(!token)return res.status(503).json({success:false,error:'MOYSKLAD_NOT_CONFIGURED'});
+    if(externalReconciliationRunning||Date.now()-externalReconciliationLastAt<60000)return res.status(429).json({success:false,error:'RECONCILIATION_THROTTLED'});
+    externalReconciliationRunning=true;
+    externalReconciliationLastAt=Date.now();
+    try{
+      const specs=[
+        ['sale','pos_sales','moysklad_sale_id','total,payment_method','sold_at','retaildemand'],
+        ['return','pos_returns','moysklad_return_id','amount,payment_method','returned_at','retailsalesreturn'],
+        ['cash','pos_cash_operations','moysklad_operation_id','amount,operation_type','created_at',null]
+      ];
+      const rows=[];
+      for(const [kind,table,key,fields,date,entity] of specs){
+        const result=await supabase.from(table).select(key+','+fields).eq('organization_id',tenant.organization.id).not(key,'is',null).order(date,{ascending:false,nullsFirst:false}).limit(3);
+        if(result.error)throw result.error;
+        for(const local of result.data||[]){
+          const type=entity||(local.operation_type==='CASH_IN'?'retaildrawercashin':local.operation_type==='CASH_OUT'?'retaildrawercashout':null);
+          const checked=type?await inspectDocument({token,local,kind,id:local[key],entity:type}):{status:'UNVERIFIED'};
+          rows.push({kind,external_id:local[key],...checked});
+        }
+      }
+      return res.json({success:true,partial:true,limit_per_kind:3,checked_at:new Date().toISOString(),operations:rows});
+    }finally{externalReconciliationRunning=false}
   }catch(e){next(e)}
 });
 
