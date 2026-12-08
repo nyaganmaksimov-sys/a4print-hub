@@ -1,13 +1,9 @@
 (()=>{
   'use strict';
 
-  if(location.hostname.toLowerCase().endsWith('.github.io')){
-    const suffix=(location.search||'')+(location.hash||'');
-    location.replace(`https://a4print-hub.ru/kassa/${suffix}`);
-    return;
-  }
+  // GitHub Pages is a supported standalone POS origin.
 
-  const VERSION='20261208-username1';
+  const VERSION='20261208-pages2';
   const $=id=>document.getElementById(id);
   const MOBILE=matchMedia('(max-width:980px)').matches;
   const ASSET_TIMEOUT=7000;
