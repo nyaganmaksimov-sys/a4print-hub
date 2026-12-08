@@ -79,6 +79,8 @@ function clearReturn(){try{localStorage.removeItem(RETURN_KEY)}catch{}}
   }
 
   async function startOAuth(provider,button=null){
+    // Legacy OAuth callers are explicitly rejected for the staff login page.
+    if (!document.querySelector('[data-provider]')) {showError('Вход через социальные сети отключён. Используйте логин и пароль.');return;}
     hideError();
     const rt=safeReturnTo();if(rt)rememberReturn(rt);
     if(button){button.disabled=true;button.textContent=`Открываем ${providerName(provider)}…`}
@@ -171,12 +173,18 @@ function clearReturn(){try{localStorage.removeItem(RETURN_KEY)}catch{}}
 
   for(const b of document.querySelectorAll('[data-provider]'))b.onclick=()=>startOAuth(String(b.dataset.provider||'').trim(),b);
 
+  const loginInput=document.getElementById('email');
+  const rememberLogin=document.getElementById('rememberLogin');
+  const LOGIN_KEY='a4print_hub_remembered_login';
+  try{const saved=localStorage.getItem(LOGIN_KEY);if(saved&&/^[a-z][a-z0-9._-]{2,31}$/.test(saved))loginInput.value=saved;}catch{}
+  rememberLogin?.addEventListener('change',()=>{if(!rememberLogin.checked)try{localStorage.removeItem(LOGIN_KEY)}catch{}});
   form.addEventListener('submit',async event=>{
     event.preventDefault();hideError();submit.disabled=true;submit.textContent='Входим…';
     try{
       const emailValue=document.getElementById('email').value.trim().toLowerCase();
       const password=document.getElementById('password').value;
-      if(emailValue.includes('@'))await signInPassword(emailValue,password);else await signInUsername(emailValue,password);
+      await signInUsername(emailValue,password);
+      try{if(rememberLogin?.checked)localStorage.setItem(LOGIN_KEY,emailValue);else localStorage.removeItem(LOGIN_KEY)}catch{}
       submit.textContent='Проверяем доступ…';
       await routeByProfile();
     }catch(e){showError(friendlyError(e,'Не удалось выполнить вход.'))}
