@@ -1,4 +1,4 @@
-import {supabase} from './guard.js?v=20260922-authflow1';
+import {supabase} from './guard.js?v=20261208-pages-auth1';
 const config=window.A4PRINT_CONFIG||{};
 const API_BASE=String(config.apiBaseUrl||'https://a4print-hub-api.onrender.com').replace(/\/$/,'');
 const RETURN_KEY='a4print_auth_return_to';
@@ -44,7 +44,7 @@ function providerConnected(settings,provider){
 }
 function validReturn(raw){
   if(!raw)return null;
-  try{const u=new URL(raw,location.origin);if(u.origin===location.origin&&(u.pathname.startsWith('/chat/')||u.pathname.startsWith('/mobile/')||u.pathname.startsWith('/admin/')||u.pathname.startsWith('/pos/')))return u.pathname+u.search+u.hash}catch{}
+  try{const u=new URL(raw,location.origin);if(u.origin===location.origin&&['chat/','mobile/','admin/','pos/'].some(dir=>u.pathname.startsWith(new URL('../'+dir,import.meta.url).pathname)))return u.pathname+u.search+u.hash}catch{}
   return null;
 }
 function safeReturnTo(){
