@@ -12,17 +12,25 @@
   let timer=null;
   let liveTimer=null;
 
+  function reportMoscowStart(key,now){
+    const moscow=new Date(now.getTime()+3*3600000);
+    if(key==='today')return new Date(Date.UTC(moscow.getUTCFullYear(),moscow.getUTCMonth(),moscow.getUTCDate())-3*3600000);
+    if(key==='7d'||key==='30d')return new Date(now.getTime()-(key==='7d'?7:30)*86400000);
+    return new Date(Date.UTC(moscow.getUTCFullYear(),0,1)-3*3600000);
+  }
+  function reportShiftDate(value){
+    const raw=String(value||'').trim().replace(' ','T');
+    return new Date(/Z$|[+-]\d{2}:?\d{2}$/i.test(raw)?raw:raw+'+03:00');
+  }
   async function range(){
     const active=document.querySelector('[data-report-period].active')?.dataset.reportPeriod||'today';
     const now=new Date(),end=new Date(now.getTime()+1000);let start;
     if(active==='shift'){
       const shift=DB?await DB.getMeta('shift'):null;
       if(!shift?.openDate)return null;
-      start=new Date(shift.openDate);
-    }else if(active==='today'){start=new Date(now);start.setHours(0,0,0,0)}
-    else if(active==='7d'){start=new Date(now);start.setDate(start.getDate()-7)}
-    else if(active==='30d'){start=new Date(now);start.setDate(start.getDate()-30)}
-    else start=new Date(now.getFullYear(),0,1);
+      start=reportShiftDate(shift.openDate);
+    }else start=reportMoscowStart(active,now);
+    if(!Number.isFinite(start.getTime())||start>=end)throw Error('Некорректный период отчёта.');
     return{start,end};
   }
 
@@ -65,10 +73,10 @@
   function applyCashState(status){
     const value=$('reportCashRegister'),note=$('reportCashRegisterNote');
     const cash=Number(status?.cash);
-    if(status?.success&&status?.available&&Number.isFinite(cash)){
+    if(status?.success&&status?.available&&status.cash!=null&&Number.isFinite(cash)){
       value.textContent=money(cash);
       if(status?.source==='MOYSKLAD_LEDGER')note.textContent=status?.shift?`МойСклад · по операциям · смена ${status.shift.name||''}`.trim():'МойСклад · по кассовым операциям';
-      else note.textContent=status?.shift?`Смена ${status.shift.name||''} · МойСклад`.trim():'МойСклад';
+      else note.textContent=status?.source==='MANUAL_BASELINE'?'Контрольный остаток':`HUB · предварительный остаток${status?.stale?' · устаревшие данные':''}`;
       return;
     }
     value.textContent='—';
