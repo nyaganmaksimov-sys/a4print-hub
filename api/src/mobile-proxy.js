@@ -313,7 +313,8 @@ function allowUsernameAttempt(key,limit,now=Date.now()){
   usernameAttempts.set(key,{count:1,until:now+usernameWindowMs});
   return true;
 }
-app.post('/api/v1/mobile/auth/username', async (req, res, next) => {
+app.post(['/api/v1/mobile/auth/username','/api/v1/hub/auth/username'], async (req, res, next) => {
+  const expectedOrganization=req.path==='/api/v1/hub/auth/username'?'A4PRINT':'3DARTPRINT';
   res.set('Cache-Control', 'no-store');
   const fail = () => res.status(401).json({success:false,error:'LOGIN_FAILED',message:'Неверный логин или пароль.'});
   try {
@@ -337,7 +338,7 @@ app.post('/api/v1/mobile/auth/username', async (req, res, next) => {
     if (error?.status === 429) return res.status(429).json({success:false,error:'RATE_LIMITED'});
     if (error || !data?.session || data.user?.id !== alias.auth_user_id) return fail();
     const staff=await service.from('users').select('is_active,organization_units(organizations(code,is_active))').eq('auth_user_id',alias.auth_user_id).maybeSingle();
-    if(staff.error||staff.data?.is_active!==true||staff.data?.organization_units?.organizations?.code!=='3DARTPRINT'||staff.data?.organization_units?.organizations?.is_active!==true){
+    if(staff.error||staff.data?.is_active!==true||staff.data?.organization_units?.organizations?.code!==expectedOrganization||staff.data?.organization_units?.organizations?.is_active!==true){
       await client.auth.signOut({scope:'local'}).catch(()=>{});return fail();
     }
     return res.json({success:true,session:sessionView(data.session)});
