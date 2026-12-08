@@ -16,6 +16,20 @@
 
   let running=false;
   let wakeTimer=null;
+  // Keep the original operation ID and payload. Backoff only delays a check,
+  // never authorizes a new sale or changes the financial stage.
+  function queueRetryDue(sale,now=Date.now()){
+    return !Number.isFinite(sale?.next_sync_at)||sale.next_sync_at<=now;
+  }
+  function queueRetryFailure(sale,error,now=Date.now()){
+    const code=String(error?.code||'');
+    const review=Boolean(sale.reconciliation_required)||code==='SALE_RECONCILIATION_REQUIRED';
+    const tries=Math.max(0,Number(sale.tries)||0)+1;
+    const delay=review?300000:Math.min(120000,15000*2**Math.min(tries-1,3));
+    return {...sale,tries,reconciliation_required:review,next_sync_at:now+delay,
+      last_error:review?'Требуется сверка с МойСклад. Не создавайте повторную продажу.':String(error?.message||error||'SYNC_ERROR')};
+  }
+
 
   // Never allow a later error handler to move a sale backwards from
   // backend_done to queued. That used to make already-created MoySklad sales
@@ -135,7 +149,7 @@
   }
 
   async function finalizeSale(sale){
-    const receipt={...sale,stage:'done',last_error:null,synced_at:new Date().toISOString()};
+    const receipt={...sale,stage:'done',last_error:null,reconciliation_required:false,next_sync_at:null,synced_at:new Date().toISOString()};
     await DB.put('receipts',receipt);
     await DB.del('queue',sale.id);
     await DB.trimReceipts(100);
@@ -157,10 +171,11 @@
       const queue=await DB.getAll('queue');
       for(const original of queue){
         let sale=original;
+        if(!queueRetryDue(sale))continue;
         try{
           if(sale?.stage==='queued'){
             const backend=await sendToBackend(sale,currentSession.access_token);
-            sale={...sale,stage:'backend_done',backend_result:backend,last_error:null,tries:Number(sale.tries||0)+1};
+            sale={...sale,stage:'backend_done',backend_result:backend,last_error:null,reconciliation_required:false,next_sync_at:null,tries:Number(sale.tries||0)+1};
             await DB.put('queue',sale);
           }
 
@@ -181,13 +196,7 @@
             continue;
           }
         }catch(error){
-          const message=String(error?.message||error||'SYNC_ERROR');
-          const busy=String(error?.code||'')==='SALE_SYNC_IN_PROGRESS'||/Чек уже синхронизируется/i.test(message);
-          const failed={
-            ...sale,
-            tries:Number(sale.tries||0)+1,
-            last_error:busy&&sale.last_error?sale.last_error:message
-          };
+          const failed=queueRetryFailure(sale,error);
           await DB.put('queue',failed).catch(()=>{});
         }
       }
