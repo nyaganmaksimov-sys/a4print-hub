@@ -138,7 +138,23 @@ function clearReturn(){try{localStorage.removeItem(RETURN_KEY)}catch{}}
     }
   }
 
-  document.getElementById('showRecovery').onclick=()=>{resetRecoveryMessages();recoveryEmail.value=document.getElementById('email').value.trim();recoveryBox.classList.add('open');recoveryEmail.focus()};
+  async function signInUsername(login,password){
+    if(!/^[a-z][a-z0-9._-]{2,31}$/.test(login))throw new Error('Укажите корректный логин.');
+    const response=await fetch('https://a4print-hub-api.onrender.com/api/v1/hub/auth/username',{
+      method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify({login,password}),cache:'no-store',credentials:'omit',
+      signal:AbortSignal.timeout(25000)
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(response.status===401)throw new Error('Неверный логин или пароль либо доступ отключён.');
+    if(response.status===429)throw new Error('Слишком много попыток. Повторите позже.');
+    if(!response.ok||!payload.success||!payload.session?.access_token||!payload.session?.refresh_token)throw new Error('Сервис входа временно недоступен.');
+    const {data,error}=await supabase.auth.setSession({access_token:payload.session.access_token,refresh_token:payload.session.refresh_token});
+    if(error||!data?.session)throw new Error('Не удалось создать сессию.');
+    return data.session;
+  }
+
+  document.getElementById('showRecovery').onclick=()=>{resetRecoveryMessages();recoveryEmail.value=document.getElementById('email').value.includes('@')?document.getElementById('email').value.trim():'';recoveryBox.classList.add('open');recoveryEmail.focus()};
   document.getElementById('hideRecovery').onclick=()=>recoveryBox.classList.remove('open');
   sendRecovery.onclick=async()=>{
     resetRecoveryMessages();const emailValue=recoveryEmail.value.trim();
@@ -160,7 +176,7 @@ function clearReturn(){try{localStorage.removeItem(RETURN_KEY)}catch{}}
     try{
       const emailValue=document.getElementById('email').value.trim().toLowerCase();
       const password=document.getElementById('password').value;
-      await signInPassword(emailValue,password);
+      if(emailValue.includes('@'))await signInPassword(emailValue,password);else await signInUsername(emailValue,password);
       submit.textContent='Проверяем доступ…';
       await routeByProfile();
     }catch(e){showError(friendlyError(e,'Не удалось выполнить вход.'))}
