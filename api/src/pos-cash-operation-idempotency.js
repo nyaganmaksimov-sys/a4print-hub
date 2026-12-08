@@ -159,11 +159,8 @@ async function reserve(req,key,type){
     const age=Date.now()-new Date(existing.updated_at||existing.created_at||0).getTime();
     if((existing.status==='PROCESSING'||existing.status==='UNKNOWN')&&age<45000)return{orgId,proceed:false,busy:true};
 
-    const update=await service.from('pos_cash_operation_requests').update({
-      status:'PROCESSING',last_error:null,updated_at:new Date().toISOString()
-    }).eq('organization_id',orgId).eq('client_operation_id',key);
-    if(update.error)throw update.error;
-    return{orgId,proceed:true};
+    // Missing external evidence cannot establish that the previous write failed.
+    return{orgId,proceed:false,review:true};
   }
 
   const inserted=await service.from('pos_cash_operation_requests').insert({
@@ -218,6 +215,8 @@ express.application.post=function patchedCashOperationPost(path,...handlers){
           success:false,error:'CASH_OPERATION_IN_PROGRESS',
           message:'Денежная операция уже синхронизируется. Повторите через несколько секунд.'
         });
+
+        if(reservation.review)return res.status(409).json({success:false,error:'CASH_RECONCILIATION_REQUIRED',message:'Результат предыдущей отправки не подтверждён. Требуется сверка с МойСклад. Не повторяйте денежную операцию.'});
 
         const originalJson=res.json.bind(res);
         let sent=false;
