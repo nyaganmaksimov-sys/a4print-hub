@@ -167,14 +167,22 @@
     }catch(e){notify('Возврат не проведён: '+friendly(e),true)}finally{btn.disabled=false;btn.textContent='Провести возврат'}
   }
 
+  function reportMoscowStart(key,now){
+    const moscow=new Date(now.getTime()+3*3600000);
+    if(key==='today')return new Date(Date.UTC(moscow.getUTCFullYear(),moscow.getUTCMonth(),moscow.getUTCDate())-3*3600000);
+    if(key==='7d'||key==='30d')return new Date(now.getTime()-(key==='7d'?7:30)*86400000);
+    return new Date(Date.UTC(moscow.getUTCFullYear(),0,1)-3*3600000);
+  }
+  function reportShiftDate(value){
+    const raw=String(value||'').trim().replace(' ','T');
+    return new Date(/Z$|[+-]\d{2}:?\d{2}$/i.test(raw)?raw:raw+'+03:00');
+  }
   async function rangeFor(key){
     const now=new Date(),end=new Date(now.getTime()+1000);let start;
     if(key==='shift'){
-      try{const d=await api('/api/v1/pos/shift');if(d.shift?.openDate)start=new Date(d.shift.openDate);else throw new Error('Смена не открыта.')}catch(e){throw new Error(friendly(e,'Смена не открыта.'))}
-    }else if(key==='today'){start=new Date(now);start.setHours(0,0,0,0)}
-    else if(key==='7d'){start=new Date(now);start.setDate(start.getDate()-7)}
-    else if(key==='30d'){start=new Date(now);start.setDate(start.getDate()-30)}
-    else{start=new Date(now.getFullYear(),0,1)}
+      try{const d=await api('/api/v1/pos/shift');if(d.shift?.openDate)start=reportShiftDate(d.shift.openDate);else throw new Error('Смена не открыта.')}catch(e){throw new Error(friendly(e,'Смена не открыта.'))}
+    }else start=reportMoscowStart(key,now);
+    if(!Number.isFinite(start.getTime())||start>=end)throw Error('Некорректный период отчёта.');
     return{start,end};
   }
   async function loadReport(key='today',force=false){
@@ -187,7 +195,7 @@
     if(state.reportPromise.has(cacheKey))return state.reportPromise.get(cacheKey);
     const promise=(async()=>{
       const {start,end}=await rangeFor(key);
-      const range=`${start.toLocaleDateString('ru-RU')} — ${end.toLocaleDateString('ru-RU')}`;
+      const range=`${start.toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})} — ${end.toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'})} (МСК)`;
       $('reportRange').textContent=range;
       const params=new URLSearchParams({from:start.toISOString(),to:end.toISOString()});
       if(operator)params.set('operator_id',operator);
