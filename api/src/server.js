@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { syncMoySkladCatalog, fetchMoySkladStock, createRetailSale, createRetailReturn, repairMoySkladSaleItems, getRetailShiftStatus, openRetailShift, closeRetailShift } from './moysklad.js';
 import { requireMoySkladOrganization, moySkladTenantError } from './pos-moysklad-tenant.js';
-import { inspectDocument } from './pos-external-reconciliation.js';
+import { inspectDocument, reconciliationFilter, summarizeReconciliation } from './pos-external-reconciliation.js';
 import { registerPosMoySkladInvoices } from './pos-invoices.js';
 
 const app = express();
@@ -635,6 +635,8 @@ app.get('/api/v1/pos/reconciliation/external',requireAdmin,async(req,res,next)=>
     if(!tenant.ok)return moySkladTenantError(res,tenant);
     const token=process.env.MOYSKLAD_TOKEN;
     if(!token)return res.status(503).json({success:false,error:'MOYSKLAD_NOT_CONFIGURED'});
+    const filter=reconciliationFilter(req.query);
+    if(!filter)return res.status(400).json({success:false,error:'INVALID_RECONCILIATION_FILTER'});
     if(externalReconciliationRunning||Date.now()-externalReconciliationLastAt<60000)return res.status(429).json({success:false,error:'RECONCILIATION_THROTTLED'});
     externalReconciliationRunning=true;
     externalReconciliationLastAt=Date.now();
@@ -644,17 +646,21 @@ app.get('/api/v1/pos/reconciliation/external',requireAdmin,async(req,res,next)=>
         ['return','pos_returns','moysklad_return_id','amount,payment_method','returned_at','retailsalesreturn'],
         ['cash','pos_cash_operations','moysklad_operation_id','amount,operation_type','created_at',null]
       ];
-      const rows=[];
+      const rows=[],coverage=[];
       for(const [kind,table,key,fields,date,entity] of specs){
-        const result=await supabase.from(table).select(key+','+fields).eq('organization_id',tenant.organization.id).not(key,'is',null).order(date,{ascending:false,nullsFirst:false}).limit(3);
+        if(filter.kind!=='all'&&filter.kind!==kind)continue;
+        let query=supabase.from(table).select(key+','+fields,{count:'exact'}).eq('organization_id',tenant.organization.id).not(key,'is',null);
+        if(filter.from)query=query.gte(date,filter.from).lt(date,filter.to);
+        const result=await query.order(date,{ascending:false,nullsFirst:false}).order('id',{ascending:false}).limit(3);
         if(result.error)throw result.error;
+        coverage.push({kind,total:result.count,inspected:(result.data||[]).length});
         for(const local of result.data||[]){
           const type=entity||(local.operation_type==='CASH_IN'?'retaildrawercashin':local.operation_type==='CASH_OUT'?'retaildrawercashout':null);
           const checked=type?await inspectDocument({token,local,kind,id:local[key],entity:type}):{status:'UNVERIFIED'};
           rows.push({kind,external_id:local[key],...checked});
         }
       }
-      return res.json({success:true,partial:true,limit_per_kind:3,checked_at:new Date().toISOString(),operations:rows});
+      return res.json({success:true,partial:coverage.some(x=>x.total!==x.inspected),limit_per_kind:3,filter,coverage,summary:summarizeReconciliation(rows),checked_at:new Date().toISOString(),operations:rows});
     }finally{externalReconciliationRunning=false}
   }catch(e){next(e)}
 });
