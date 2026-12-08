@@ -126,6 +126,7 @@
               <a href="../kassa/">Открыть KASSA</a>
               <a href="#" id="posShiftAction">Проверка смены...</a>
               <a href="#" id="syncMoySklad">Обновить каталог</a>
+              <a href="./pos-reconciliation.html" id="posReconciliationLink" hidden>Контроль синхронизации</a>
             </div>
           </div>
           <div id="posControlSummary" class="dash-attention-list"><div class="dash-loading-list" aria-label="Проверка кассы"><div class="a4-skeleton"></div><div class="a4-skeleton"></div><div class="a4-skeleton"></div></div></div>
@@ -174,5 +175,10 @@
       setInterval(render,30000);
     })();
   </script>
+<script type="module">
+import './guard.js';
+const link=document.getElementById('posReconciliationLink');
+if(window.__A4_CURRENT_ROLES__?.includes('ADMIN'))link.hidden=false;
+</script>
 </body>
 </html>
