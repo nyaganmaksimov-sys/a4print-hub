@@ -1,0 +1,38 @@
+import {supabase} from './guard.js';
+const $=id=>document.getElementById(id);
+const endpoint='https://a4print-hub-api.onrender.com/api/v1/pos/reconciliation';
+const labels={sale:'Продажа',return:'Возврат',CASH_IN:'Внесение',CASH_OUT:'Изъятие',cash:'Денежная операция'};
+const states={UNKNOWN:'Требуется сверка',PROCESSING:'В обработке',SYNCED:'Синхронизировано'};
+const dt=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
+let busy=false;
+function render(data){
+ const rows=Array.isArray(data.operations)?data.operations:[];
+ for(const [id,key] of [['sales','sale'],['returns','return'],['cash','cash']])$(id).textContent=String(data.counts?.[key]??'—');
+ const body=$('rows');body.replaceChildren();
+ for(const r of rows){
+  const tr=document.createElement('tr');
+  const date=new Date(r.updated_at||r.created_at);
+  for(const [i,value] of [labels[r.operation_type]||labels[r.kind]||'Операция',states[r.status]||r.status,Number.isFinite(date.getTime())?dt.format(date):'—',r.client_operation_id,r.external_id].entries()){
+   const td=document.createElement('td');const el=i>=3?document.createElement('code'):td;el.textContent=String(value??'—');if(el!==td)td.append(el);tr.append(td);
+  }body.append(tr);
+ }
+ const count=Object.values(data.counts||{}).reduce((a,b)=>a+(Number(b)||0),0);
+ $('coverage').textContent='Показано '+rows.length+' из '+count+' незавершённых операций (до 100 каждого типа).';
+ $('data').hidden=false;
+ $('status').textContent=rows.length?'Данные обновлены: '+dt.format(new Date()):'Незавершённых операций нет.';
+}
+async function load(){
+ if(busy)return;busy=true;$('refresh').disabled=true;$('data').hidden=true;$('status').textContent='Загрузка журнала…';
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),30000);
+ try{
+  const {data:{session}}=await supabase.auth.getSession();
+  if(!session){$('status').textContent='Войдите в HUB повторно.';return;}
+  if(!Array.isArray(window.__A4_CURRENT_ROLES__)||!window.__A4_CURRENT_ROLES__.includes('ADMIN')){$('status').textContent='Журнал доступен администраторам.';return;}
+  const response=await fetch(endpoint,{headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal});
+  if(response.status===401||response.status===403){$('status').textContent='Доступ запрещён или сеанс истёк.';return;}
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const data=await response.json();if(!data.success)throw Error('Invalid response');render(data);
+ }catch(e){$('status').textContent='Не удалось загрузить журнал. Проверьте соединение и нажмите «Обновить».';}
+ finally{clearTimeout(timer);busy=false;$('refresh').disabled=false;}
+}
+$('refresh').addEventListener('click',load);load();
