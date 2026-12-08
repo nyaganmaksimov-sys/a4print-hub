@@ -18,8 +18,21 @@ function render(data){
  }
  const count=Object.values(data.counts||{}).reduce((a,b)=>a+(Number(b)||0),0);
  $('coverage').textContent='Показано '+rows.length+' из '+count+' незавершённых операций (до 100 каждого типа).';
+ const coverage=Array.isArray(data.ledger_coverage)?data.ledger_coverage:[];
+ const checks=$('ledgerChecks');checks.replaceChildren();
+ for(const item of coverage){
+  const card=document.createElement('div');card.className='recon-card';
+  const title=document.createElement('b');title.textContent=labels[item.kind]||item.kind;card.append(title);
+  const number=document.createElement('strong');number.textContent=String(item.missing??'—');card.append(number);
+  const note=document.createElement('small');note.textContent='Без записи в HUB · проверено '+item.checked+' из '+item.confirmed_total+(item.complete?'':' (частичная проверка)');card.append(note);
+  for(const example of item.examples||[]){
+   const p=document.createElement('p');const code=document.createElement('code');code.textContent=String(example.external_id||example.client_operation_id);p.append(code);card.append(p);
+  }
+  checks.append(card);
+ }
+ $('ledgerStatus').textContent=coverage.length?'Проверка подтверждённых операций в локальном учёте. Не является прямой сверкой с МойСклад. До 500 последних операций каждого типа, до 20 примеров.':'Проверка полноты учёта недоступна.';
  $('data').hidden=false;
- $('status').textContent=rows.length?'Данные обновлены: '+dt.format(new Date()):'Незавершённых операций нет.';
+ $('status').textContent=rows.length?'Данные обновлены: '+dt.format(new Date()):'Незавершённых операций нет. Проверьте также полноту учёта ниже.';
 }
 async function load(){
  if(busy)return;busy=true;$('refresh').disabled=true;$('data').hidden=true;$('status').textContent='Загрузка журнала…';
