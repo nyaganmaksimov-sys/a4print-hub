@@ -28,3 +28,30 @@ export async function inspectDocument({token,local,kind,id,entity,fetcher=fetch}
   return compareDocument(local,remote,kind);
  }catch{return {status:'UNAVAILABLE'}}
 }
+
+export function reconciliationFilter(query={}){
+ const kind=query.kind??'all';
+ if(!['all','sale','return','cash'].includes(kind))return null;
+ const from=query.from,to=query.to;
+ if(from==null&&to==null)return {kind,from:null,to:null};
+ const parse=v=>{
+  if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return null;
+  const d=new Date(v+'T00:00:00Z');
+  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==v)return null;
+  return d.getTime()-10800000;
+ };
+ const a=parse(from),b=parse(to);
+ if(a===null||b===null||b<a||b-a>=366*86400000)return null;
+ return {kind,from:new Date(a).toISOString(),to:new Date(b+86400000).toISOString()};
+}
+export function summarizeReconciliation(rows){
+ const status_counts={MATCH:0,MISMATCH:0,NOT_FOUND:0,UNAVAILABLE:0,UNVERIFIED:0};
+ let absoluteMinor=0,amountCompared=0;
+ for(const row of rows){
+  if(Object.hasOwn(status_counts,row.status))status_counts[row.status]++;
+  if(row.local_amount!=null&&row.external_amount!=null&&Number.isFinite(row.local_amount)&&Number.isFinite(row.external_amount)){
+   absoluteMinor+=Math.abs(Math.round(row.local_amount*100)-Math.round(row.external_amount*100));amountCompared++;
+  }
+ }
+ return {status_counts,absolute_amount_difference:absoluteMinor/100,amount_compared:amountCompared};
+}
