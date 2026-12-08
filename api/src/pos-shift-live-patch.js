@@ -1,8 +1,9 @@
 import express from 'express';
 import { createClient } from '@supabase/supabase-js';
+import { configuredMoySkladOrganizationCode } from './pos-moysklad-tenant.js';
 
 const BASE='https://api.moysklad.ru/api/remap/1.2';
-const BUILD='20260918-mslive-throttle1';
+const BUILD='20261208-tenant-summary1';
 const LIVE_REFRESH_TTL_MS=120000;
 const HUB_FRESH_MS=5000;
 const HUB_STALE_MS=60000;
@@ -130,15 +131,20 @@ async function liveShift(){
   };
 }
 
+async function configuredOrganizationId(){
+  const {data,error}=await supabase.from('organizations').select('id').eq('code',configuredMoySkladOrganizationCode()).eq('is_active',true).maybeSingle();
+  if(error)throw error;
+  if(!data?.id)throw Error('POS_ORGANIZATION_REQUIRED');
+  return data.id;
+}
+
 async function calculateHubShift(){
   if(!supabase)return null;
   try{
-    const [shiftResult,baselineResult]=await Promise.all([
-      supabase.from('pos_shift_sessions')
-        .select('moysklad_shift_id,moysklad_shift_name,opened_at,status,updated_at,store_id,store_name')
-        .eq('status','OPEN').order('opened_at',{ascending:false}).limit(1).maybeSingle(),
-      supabase.from('pos_cash_balance_state').select('baseline_amount,baseline_at').order('updated_at',{ascending:false}).limit(1).maybeSingle()
-    ]);
+    const orgId=await configuredOrganizationId();
+    const shiftResult=await supabase.from('pos_shift_sessions')
+        .select('id,moysklad_shift_id,moysklad_shift_name,opened_at,status,updated_at,store_id,store_name')
+        .eq('organization_id',orgId).eq('status','OPEN').order('opened_at',{ascending:false}).limit(1).maybeSingle();
     if(shiftResult.error)return null;
     if(!shiftResult.data?.moysklad_shift_id){
       return{
@@ -150,22 +156,18 @@ async function calculateHubShift(){
         source:'HUB_FAST'
       };
     }
-    if(baselineResult.error)throw baselineResult.error;
     const data=shiftResult.data;
+    const baselineResult=data.store_id?await supabase.from('pos_cash_balance_state')
+      .select('baseline_amount,baseline_at').eq('organization_id',orgId).eq('store_id',data.store_id).maybeSingle():{data:null,error:null};
+    if(baselineResult.error)throw baselineResult.error;
     const baseline=baselineResult.data;
     const after=data.opened_at;
-    const baselineAt=baseline?.baseline_at||after;
-    const [salesResult,returnsResult,opsResult,balanceSalesTimed,balanceSalesUntimed,balanceReturnsTimed,balanceReturnsUntimed,balanceOps]=await Promise.all([
-      supabase.from('pos_sales').select('total,payment_method').gte('sold_at',after),
-      supabase.from('pos_returns').select('amount,payment_method').gte('returned_at',after),
-      supabase.from('pos_cash_operations').select('operation_type,amount').gte('created_at',after),
-      supabase.from('pos_sales').select('total,payment_method,sold_at,created_at').gte('sold_at',baselineAt),
-      supabase.from('pos_sales').select('total,payment_method,sold_at,created_at').is('sold_at',null).gte('created_at',baselineAt),
-      supabase.from('pos_returns').select('amount,payment_method,returned_at,created_at').gte('returned_at',baselineAt),
-      supabase.from('pos_returns').select('amount,payment_method,returned_at,created_at').is('returned_at',null).gte('created_at',baselineAt),
-      supabase.from('pos_cash_operations').select('operation_type,amount,created_at').gte('created_at',baselineAt)
+    const [salesResult,returnsResult,opsResult]=await Promise.all([
+      supabase.from('pos_sales').select('total,payment_method').eq('organization_id',orgId).eq('moysklad_shift_id',data.moysklad_shift_id),
+      supabase.from('pos_returns').select('amount,payment_method').eq('organization_id',orgId).eq('shift_session_id',data.id),
+      supabase.from('pos_cash_operations').select('operation_type,amount').eq('organization_id',orgId).eq('moysklad_shift_id',data.moysklad_shift_id)
     ]);
-    for(const result of [salesResult,returnsResult,opsResult,balanceSalesTimed,balanceSalesUntimed,balanceReturnsTimed,balanceReturnsUntimed,balanceOps])if(result.error)throw result.error;
+    for(const result of [salesResult,returnsResult,opsResult])if(result.error)throw result.error;
     const sales=salesResult.data||[],returns=returnsResult.data||[],ops=opsResult.data||[];
     const isCash=v=>/налич|cash/i.test(String(v||''));
     const sum=(rows,field)=>rows.reduce((n,row)=>n+Number(row?.[field]||0),0);
@@ -176,12 +178,10 @@ async function calculateHubShift(){
     const cashIn=ops.filter(x=>x.operation_type==='CASH_IN');
     const cashOut=ops.filter(x=>x.operation_type==='CASH_OUT');
     let cashInRegister=null;
-    if(baseline){
-      const bSales=[...(balanceSalesTimed.data||[]),...(balanceSalesUntimed.data||[])].filter(x=>isCash(x.payment_method));
-      const bReturns=[...(balanceReturnsTimed.data||[]),...(balanceReturnsUntimed.data||[])].filter(x=>isCash(x.payment_method));
-      const bOps=balanceOps.data||[];
-      cashInRegister=Number(baseline.baseline_amount)+sum(bSales,'total')+sum(bOps.filter(x=>x.operation_type==='CASH_IN'),'amount')-sum(bReturns,'amount')-sum(bOps.filter(x=>x.operation_type==='CASH_OUT'),'amount');
-    }
+    // Do not mix other stores into the cash baseline. Until the complete
+    // store-scoped ledger is available, expose an unknown balance rather than
+    // an organization-wide approximation.
+    // The dedicated cash-balance endpoint remains the source for this value.
     return{
       build:BUILD,
       shift:{id:data.moysklad_shift_id,name:data.moysklad_shift_name||'—',openDate:data.opened_at,closeDate:null,updated:data.updated_at||null},
@@ -235,9 +235,10 @@ function refreshLiveShiftInBackground(){
 async function hubFallback(){
   if(!supabase)return null;
   try{
+    const orgId=await configuredOrganizationId();
     const {data,error}=await supabase.from('pos_shift_sessions')
       .select('moysklad_shift_id,moysklad_shift_name,opened_at,status,updated_at')
-      .eq('status','OPEN')
+      .eq('organization_id',orgId).eq('status','OPEN')
       .order('opened_at',{ascending:false})
       .limit(1)
       .maybeSingle();
