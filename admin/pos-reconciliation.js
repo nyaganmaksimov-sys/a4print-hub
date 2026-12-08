@@ -50,35 +50,67 @@ async function load(){
 }
 $('refresh').addEventListener('click',load);load();
 
-const externalButton=$('externalCheck');
-externalButton.addEventListener('click',async()=>{
- externalButton.disabled=true;const status=$('externalStatus');const rows=$('externalRows');rows.replaceChildren();
- status.textContent='Проверяем выбранные документы…';
- $('externalSummary').textContent='';
- try{
-  const {data:{session}}=await supabase.auth.getSession();
-  if(!session)throw Error('AUTH_REQUIRED');
-  const params=new URLSearchParams({kind:$('externalKind').value});
+const externalButton=$('externalCheck'),nextButton=$('externalNext'),exportButton=$('externalExport');
+const names={MATCH:'Совпадает',MISMATCH:'Расхождение',NOT_FOUND:'Не найден (HTTP 404)',UNAVAILABLE:'Недоступен',UNVERIFIED:'Не подтверждено'};
+let batch=null,checking=false;
+function renderBatch(){
+ const rows=$('externalRows');rows.replaceChildren();
+ const list=[...batch.results.values()];
+ for(const item of list){
+  const tr=document.createElement('tr');
+  for(const value of [labels[item.kind],item.external_id,names[item.status]||item.status,item.local_amount,item.external_amount]){
+   const td=document.createElement('td');td.textContent=String(value??'—');tr.append(td);
+  }rows.append(tr);
+ }
+ const counts={MATCH:0,MISMATCH:0,NOT_FOUND:0,UNAVAILABLE:0,UNVERIFIED:0};let minor=0,compared=0;
+ for(const item of list){
+  if(Object.hasOwn(counts,item.status))counts[item.status]++;
+  if(Number.isFinite(item.local_amount)&&Number.isFinite(item.external_amount)){minor+=Math.abs(Math.round(item.local_amount*100)-Math.round(item.external_amount*100));compared++}
+ }
+ $('externalStatus').textContent='Страница '+batch.page+' · проверено уникальных записей: '+list.length+' · всего связанных записей по текущему запросу: '+batch.total+(batch.hasMore?' · есть следующие страницы.':' · достигнут конец выборки.')+' Данные могут изменяться во время проверки.';
+ $('externalSummary').textContent='Совпало: '+counts.MATCH+' · Расхождения: '+counts.MISMATCH+' · Не найдено: '+counts.NOT_FOUND+' · Недоступно/не подтверждено: '+(counts.UNAVAILABLE+counts.UNVERIFIED)+' · Абсолютные денежные расхождения: '+(compared?(minor/100).toLocaleString('ru-RU')+' ₽':'не определены')+' (сравнено сумм: '+compared+').';
+ exportButton.disabled=!list.length;
+}
+async function runPage(reset){
+ if(checking)return;
+ const status=$('externalStatus');
+ if(reset){
   const from=$('externalFrom').value,to=$('externalTo').value;
-  if(from||to){if(!from||!to||from>to){status.textContent='Укажите корректные даты начала и окончания.';return}params.set('from',from);params.set('to',to)}
+  if((from||to)&&(!from||!to||from>to)){status.textContent='Укажите корректные даты.';return}
+  const params=new URLSearchParams({kind:$('externalKind').value});
+  if(from){params.set('from',from);params.set('to',to)}
+  batch={params,page:0,results:new Map(),hasMore:true,total:0};
+  $('externalRows').replaceChildren();$('externalSummary').textContent='';exportButton.disabled=true;
+ }
+ if(!batch?.hasMore)return;
+ checking=true;externalButton.disabled=true;nextButton.disabled=true;
+ status.textContent='Проверяем документы…';
+ try{
+  const {data:{session}}=await supabase.auth.getSession();if(!session)throw Error('AUTH_REQUIRED');
+  const params=new URLSearchParams(batch.params);params.set('page',String(batch.page+1));
   const response=await fetch(endpoint+'/external?'+params,{cache:'no-store',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(90000)});
-  if(response.status===429){status.textContent='Повторите проверку не раньше чем через минуту.';return}
+  if(response.status===429){status.textContent='Повторите текущую страницу не раньше чем через минуту. Результаты сохранены в открытом окне.';return}
   if(!response.ok)throw Error('HTTP '+response.status);
-  const data=await response.json();
-  const names={MATCH:'Совпадает',MISMATCH:'Расхождение',NOT_FOUND:'Не найден (HTTP 404)',UNAVAILABLE:'Недоступен',UNVERIFIED:'Не подтверждено'};
-  for(const item of data.operations||[]){
-   const tr=document.createElement('tr');
-   for(const value of [labels[item.kind],item.external_id,names[item.status]||item.status,item.local_amount,item.external_amount]){
-    const td=document.createElement('td');td.textContent=String(value??'—');tr.append(td);
-   }rows.append(tr);
-  }
-  const coverage=Array.isArray(data.coverage)?data.coverage:[];
-  status.textContent=coverage.length?coverage.map(x=>(labels[x.kind]||x.kind)+': '+x.inspected+' из '+(x.total??'—')).join(' · ')+(data.partial?' · Частичная выборка.':' · Все связанные документы выборки.'):'Проверено '+(data.operations||[]).length+' документов. Выборочная проверка.';
-  const summary=data.summary;
-  if(summary){
-   const c=summary.status_counts||{};
-   $('externalSummary').textContent='Совпало: '+(c.MATCH??0)+' · Расхождения: '+(c.MISMATCH??0)+' · Не найдено: '+(c.NOT_FOUND??0)+' · Недоступно/не подтверждено: '+((c.UNAVAILABLE??0)+(c.UNVERIFIED??0))+' · Сумма абсолютных денежных расхождений: '+(summary.amount_compared?Number(summary.absolute_amount_difference).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽':'не определена')+' (только '+summary.amount_compared+' документов с двумя известными суммами).';
-  }
- }catch{status.textContent='Проверка недоступна. Финансовые документы не изменены.'}
- finally{externalButton.disabled=false}
+  const data=await response.json();if(!data.success||data.page!==batch.page+1)throw Error('INVALID_PAGE_RESPONSE');
+  for(const item of data.operations||[]){if(item.ledger_id)batch.results.set(item.kind+':'+item.ledger_id,item)}
+  batch.page=data.page;batch.hasMore=Boolean(data.has_more);batch.total=(data.coverage||[]).reduce((n,x)=>n+Number(x.total||0),0);
+  renderBatch();
+ }catch{status.textContent='Проверка недоступна. Повторите текущую страницу. Предыдущие результаты сохранены в открытом окне.'}
+ finally{checking=false;externalButton.disabled=false;nextButton.disabled=!batch?.hasMore}
+}
+externalButton.addEventListener('click',()=>runPage(true));
+nextButton.addEventListener('click',()=>runPage(false));
+for(const id of ['externalFrom','externalTo','externalKind'])$(id).addEventListener('change',()=>{if(checking)return;batch=null;nextButton.disabled=true;exportButton.disabled=true;$('externalRows').replaceChildren();$('externalSummary').textContent='';$('externalStatus').textContent='Начните новую проверку.'});
+function csvCell(value){
+ let v=String(value??'');
+ if(/^[\s]*[=+@-]/.test(v))v="'"+v;
+ return '"'+v.replaceAll('"','""')+'"';
+}
+exportButton.addEventListener('click',()=>{
+ if(!batch?.results.size)return;
+ const rows=[['Тип','ID HUB','ID МойСклад','Результат','HUB (руб.)','МойСклад (руб.)','Причины расхождения','Период с','Период по','Проверено записей','Всего связанных записей','Страницы закончены']];
+ for(const item of batch.results.values())rows.push([labels[item.kind],item.ledger_id,item.external_id,names[item.status],item.local_amount,item.external_amount,(item.issues||[]).join(', '),batch.params.get('from'),batch.params.get('to'),batch.results.size,batch.total,batch.hasMore?'Нет':'Да']);
+ const content='\uFEFF'+rows.map(row=>row.map(csvCell).join(';')).join('\r\n');
+ const url=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));
+ const link=document.createElement('a');link.href=url;link.download='HUB-reconciliation-'+new Date().toISOString().slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
