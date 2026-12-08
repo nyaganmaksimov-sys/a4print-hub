@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'kassa/**'
+      - 'api/test/kassa-durable-queue.test.js'
       - 'desktop-kassa/**'
       - 'desktop-kassa/**'
       - 'api/src/moysklad.js'
@@ -26,6 +27,7 @@ on:
     branches: [main]
     paths:
       - 'kassa/**'
+      - 'api/test/kassa-durable-queue.test.js'
       - 'desktop-kassa/**'
       - 'api/src/moysklad.js'
       - 'api/src/moysklad-shift-sanity.js'
@@ -91,6 +93,8 @@ jobs:
           node --check api/src/boot.js
           node --check api/src/server.js
           node --check api/src/pos-build-marker.js
+      - name: Test durable local queue
+        run: node --test api/test/kassa-durable-queue.test.js
       - name: Test return and cash replay safety
         run: |
           node --check api/src/pos-return-idempotency.js
