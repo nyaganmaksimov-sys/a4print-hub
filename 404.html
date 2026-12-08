@@ -14,14 +14,19 @@
       const path=location.pathname.toLowerCase();
       const legacyHost=location.hostname.toLowerCase().endsWith('.github.io');
       const looksLikeKassa=/(^|\/)kassa(?:\/|$)|a4print[-_]?kassa|kassa2|kassa-2/.test(path);
+      if(legacyHost){
+        const root='/a4print-hub/';
+        const kassa=root+'kassa/';
+        // Never forward project Pages errors to the unavailable custom domain.
+        if(looksLikeKassa&&!path.startsWith(kassa))location.replace(kassa+location.search+location.hash);
+        return;
+      }
       if(looksLikeKassa){
         const target='https://a4print-hub.ru/kassa/'+location.search+location.hash;
         if(location.href!==target)location.replace(target);
         return;
       }
-      if(legacyHost&&/(a4print|hub)/.test(path)){
-        location.replace('https://a4print-hub.ru/');
-      }
+
     })();
   </script>
 </head>
@@ -29,7 +34,8 @@
   <main>
     <h1>404</h1>
     <p>Страница не найдена.</p>
-    <p><a href="https://a4print-hub.ru/">Открыть A4PRINT HUB</a> · <a href="https://a4print-hub.ru/kassa/">Открыть KASSA 2.1</a></p>
+    <p><a id="hubHome" href="https://a4print-hub.ru/">Открыть A4PRINT HUB</a> · <a id="kassaHome" href="https://a4print-hub.ru/kassa/">Открыть KASSA 2.1</a></p>
   </main>
+  <script>if(location.hostname.toLowerCase().endsWith('.github.io')){document.getElementById('hubHome').href='/a4print-hub/admin/login.html';document.getElementById('kassaHome').href='/a4print-hub/kassa/';}</script>
 </body>
 </html>
