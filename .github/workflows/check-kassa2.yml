@@ -13,6 +13,9 @@ on:
       - 'api/src/pos-shift-live-patch.js'
       - 'api/src/pos-shift-fresh-open.js'
       - 'api/src/pos-sale-idempotency.js'
+      - 'api/src/pos-return-idempotency.js'
+      - 'api/src/pos-cash-operation-idempotency.js'
+      - 'api/test/pos-return-cash-uncertain-replay.test.js'
       - 'api/src/pos-cash-operations.js'
       - 'api/src/boot.js'
       - 'api/src/pos-build-marker.js'
@@ -30,6 +33,9 @@ on:
       - 'api/src/pos-shift-live-patch.js'
       - 'api/src/pos-shift-fresh-open.js'
       - 'api/src/pos-sale-idempotency.js'
+      - 'api/src/pos-return-idempotency.js'
+      - 'api/src/pos-cash-operation-idempotency.js'
+      - 'api/test/pos-return-cash-uncertain-replay.test.js'
       - 'api/src/pos-cash-operations.js'
       - 'api/src/boot.js'
       - 'api/src/pos-build-marker.js'
@@ -85,6 +91,11 @@ jobs:
           node --check api/src/boot.js
           node --check api/src/server.js
           node --check api/src/pos-build-marker.js
+      - name: Test return and cash replay safety
+        run: |
+          node --check api/src/pos-return-idempotency.js
+          node --check api/src/pos-cash-operation-idempotency.js
+          node --test api/test/pos-return-cash-uncertain-replay.test.js
       - name: Test invoice closing and PDF modules
         run: |
           node --check api/src/pos-invoices.js
