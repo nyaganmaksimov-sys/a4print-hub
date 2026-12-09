@@ -3,7 +3,7 @@
 
   // GitHub Pages is a supported standalone POS origin.
 
-  const VERSION='20261208-report1';
+  const VERSION='20261209-audit1';
   const $=id=>document.getElementById(id);
   const MOBILE=matchMedia('(max-width:980px)').matches;
   const ASSET_TIMEOUT=7000;
@@ -34,7 +34,7 @@
       const s=document.createElement('script');
       const sep=src.includes('?')?'&':'?';
       const timer=setTimeout(()=>{s.remove();reject(new Error(`таймаут загрузки ${src}`))},timeout);
-      s.src=`${src}${sep}boot=${VERSION}-${Date.now()}`;
+      s.src=`${src}${sep}boot=${VERSION}`;
       s.async=false;
       s.onload=()=>{clearTimeout(timer);resolve()};
       s.onerror=()=>{clearTimeout(timer);reject(new Error(`не загрузился модуль ${src}`))};
@@ -47,7 +47,7 @@
       const l=document.createElement('link');
       const sep=src.includes('?')?'&':'?';
       const timer=setTimeout(()=>{l.remove();reject(new Error(`таймаут загрузки стиля ${src}`))},timeout);
-      l.rel='stylesheet';l.href=`${src}${sep}boot=${VERSION}-${Date.now()}`;
+      l.rel='stylesheet';l.href=`${src}${sep}boot=${VERSION}`;
       l.onload=()=>{clearTimeout(timer);resolve()};
       l.onerror=()=>{clearTimeout(timer);reject(new Error(`не загрузился стиль ${src}`))};
       document.head.appendChild(l);
@@ -55,7 +55,10 @@
   }
 
   const soft=async(fn,label)=>{try{return await fn()}catch(error){console.warn(`A4PRINT KASSA optional ${label}:`,error);return null}};
-  const withTimeout=(promise,ms,label)=>Promise.race([Promise.resolve(promise),new Promise((_,reject)=>setTimeout(()=>reject(new Error(`таймаут ${label}`)),ms))]);
+  const withTimeout=(promise,ms,label)=>{
+    let timer;
+    return Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(`таймаут ${label}`)),ms)})]).finally(()=>clearTimeout(timer));
+  };
 
   async function ensureLocalDb(){
     for(let attempt=1;attempt<=2;attempt++){
@@ -85,8 +88,10 @@
     const err=$('loginError');
     if(err){
       err.style.display='block';
-      err.innerHTML=`Не удалось запустить кассу: ${text}. <button id="bootRetry" type="button" style="border:0;background:none;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer">Перезапустить</button>`;
-      $('bootRetry')?.addEventListener('click',()=>location.replace(`./?repair=${Date.now()}`));
+      const retry=document.createElement('button');
+      retry.id='bootRetry';retry.type='button';retry.style.cssText='border:0;background:none;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer';retry.textContent='Перезапустить';
+      retry.addEventListener('click',()=>location.replace(`./?repair=${Date.now()}`));
+      err.replaceChildren(document.createTextNode(`Не удалось запустить кассу: ${text}. `),retry);
     }
     const submit=$('loginSubmit');
     if(submit){submit.disabled=false;submit.textContent='Перезапустить кассу';submit.type='button';submit.onclick=()=>location.replace(`./?repair=${Date.now()}`)}
