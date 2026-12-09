@@ -7,7 +7,7 @@
 
 ```bash
 cd deploy/owned-server
-cp .env.example .env
+cp environment.template.txt .env
 chmod 600 .env
 # Заполнить только тестовые параметры в .env локально.
 bash preflight.sh
