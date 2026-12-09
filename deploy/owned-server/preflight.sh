@@ -5,7 +5,7 @@ command -v docker >/dev/null
 docker compose version
 command -v git >/dev/null
 printf 'Git revision: '; git rev-parse HEAD
-test -s .env || { echo 'Create .env from .env.example with isolated test database credentials.' >&2; exit 1; }
+test -s .env || { echo 'Create .env from environment.template.txt with isolated test database credentials.' >&2; exit 1; }
 python3 - <<'PY'
 from pathlib import Path
 from urllib.parse import urlparse
