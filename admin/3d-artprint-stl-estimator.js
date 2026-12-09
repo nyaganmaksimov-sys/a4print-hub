@@ -60,13 +60,15 @@ export function setupSTLCalculator(form){
  <div class="stl-result" aria-live="polite">Загрузите STL для анализа.</div>
  <button type="button" data-apply-estimate disabled>Подставить цену в заказ</button>`;
  form.querySelector('.order-entry-grid').after(panel);
- let geometry=null,filename='';
+ let geometry=null,filename='',generation=0;
  const result=panel.querySelector('.stl-result'),button=panel.querySelector('[data-apply-estimate]');
  const f=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2});
  const field=name=>Number(panel.querySelector('[name="'+name+'"]').value);
  const recalc=()=>{
   button.disabled=true;
   if(!geometry)return;
+  if(geometry.warning){result.textContent='Обнаружены признаки некорректной геометрии STL. Проверьте модель в слайсере; автоматическое применение цены отключено.';return;}
+  if(['stlFactor','stlKg','stlHours','stlHourly','stlLabor','stlMarkup'].some(name=>panel.querySelector('[name="'+name+'"]').value.trim()==='')){result.textContent='Заполните все параметры. Нулевые расходы укажите явно.';return;}
   const factor=field('stlFactor'),kg=field('stlKg'),hours=field('stlHours'),hourly=field('stlHourly'),labor=field('stlLabor'),markup=field('stlMarkup');
   if(![factor,kg,hours,hourly,labor,markup].every(Number.isFinite)||factor<1||factor>100||[kg,hours,hourly,labor,markup].some(v=>v<0)){result.textContent='Проверьте параметры расчёта';return}
   const density=materials[panel.querySelector('[name="stlMaterial"]').value];
@@ -80,18 +82,19 @@ export function setupSTLCalculator(form){
    form.querySelector('[name="price"]').value=price.toFixed(2);
    const comment=form.querySelector('[name="comment"]');
    const note='STL: '+filename+'; материал: '+panel.querySelector('[name="stlMaterial"]').value+'; габариты: '+geometry.dimensions.map(f).join('×')+' мм; расчёт предварительный, подтверждается слайсингом.';
-   if(!comment.value.includes('STL: '))comment.value=(comment.value?comment.value+'\n':'')+note;
+   comment.value=[...comment.value.split('\n').filter(line=>line&&!line.startsWith('STL: ')),note].join('\n');
    form.querySelector('[name="price"]').dispatchEvent(new Event('input',{bubbles:true}));
   };
  };
  panel.addEventListener('input',event=>{if(event.target.type!=='file')recalc()});
  panel.querySelector('[name="stl"]').addEventListener('change',async event=>{
-  geometry=null;button.disabled=true;
+  const current=++generation;
+  geometry=null;filename='';button.disabled=true;
   const file=event.target.files?.[0];
   if(!file){result.textContent='Выберите STL';return}
   if(!/\.stl$/i.test(file.name)||file.size>30*1024*1024){result.textContent='Требуется STL размером до 30 МБ';return}
   result.textContent='Анализируем геометрию…';
-  try{geometry=parseSTL(await file.arrayBuffer());filename=file.name;recalc()}
-  catch(error){result.textContent='Не удалось рассчитать: '+error.message}
+  try{const buffer=await file.arrayBuffer();if(current!==generation)return;geometry=parseSTL(buffer);filename=file.name;recalc()}
+  catch(error){if(current===generation)result.textContent='Не удалось рассчитать: '+error.message}
  });
 }
