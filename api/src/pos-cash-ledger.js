@@ -2,9 +2,10 @@ const MS_BASE='https://api.moysklad.ru/api/remap/1.2';
 
 export function idOf(entity){return entity?.id||entity?.meta?.href?.split('/').pop()||null}
 
-function parseMsTime(value){
+export function parseMsTime(value){
   const raw=String(value||'').trim();
   if(!raw)return 0;
+  if(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)){const n=Date.parse(raw.replace(' ','T'));return Number.isFinite(n)?n:0;}
   const m=raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
   if(m)return Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+03:00`);
   const n=Date.parse(raw);
@@ -13,14 +14,21 @@ function parseMsTime(value){
 
 function entityTime(entity){return parseMsTime(entity?.moment||entity?.openDate||entity?.created||entity?.updated)}
 
+export function safeMoySkladUrl(path){
+  const url=new URL(String(path).startsWith('/')?MS_BASE+path:path);
+  if(url.origin!=='https://api.moysklad.ru'||!url.pathname.startsWith('/api/remap/1.2/')||url.username||url.password)throw Error('INVALID_MOYSKLAD_URL');
+  return url.href;
+}
+
 export async function msRequest(token,path,options={}){
   if(!token)throw new Error('MOYSKLAD_NOT_CONFIGURED');
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),20000);
   try{
-    const r=await fetch(path.startsWith('http')?path:MS_BASE+path,{
+    const r=await fetch(safeMoySkladUrl(path),{
       ...options,
       signal:controller.signal,
+      redirect:'error',
       headers:{Authorization:`Bearer ${token}`,Accept:'application/json;charset=utf-8','Content-Type':'application/json',...(options.headers||{})}
     });
     const text=await r.text();
@@ -34,6 +42,7 @@ async function allRows(token,path,maxPages=20){
   while(url&&pages<maxPages){
     const data=await msRequest(token,url);rows.push(...(data?.rows||[]));url=data?.meta?.nextHref||null;pages++;
   }
+  if(url)throw Error('MOYSKLAD_PAGINATION_INCOMPLETE');
   return rows;
 }
 
@@ -71,13 +80,9 @@ function shiftIntersectsBaseline(shift,storeId,baselineMs){
 
 async function operationsForShift(token,type,shift){
   const href=shift?.meta?.href;
-  if(!href)return[];
+  if(!href)throw Error('MOYSKLAD_SHIFT_REFERENCE_MISSING');
   const filter=encodeURIComponent(`retailShift=${href}`);
-  try{return await allRows(token,`/entity/${type}?limit=1000&filter=${filter}`)}catch{
-    const rows=await msRequest(token,`/entity/${type}?limit=1000&order=moment,desc`).then(x=>x?.rows||[]);
-    const shiftId=idOf(shift);
-    return rows.filter(row=>idOf(row?.retailShift)===shiftId);
-  }
+  return allRows(token,`/entity/${type}?limit=1000&filter=${filter}`);
 }
 
 export async function calculateCashBalance({token,service,organizationId}){
