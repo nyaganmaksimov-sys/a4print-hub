@@ -7,7 +7,7 @@
   const voice=window.A4VoiceEngine;
   const DB=window.A4KassaDB;
   const createClient=window.supabase?.createClient;
-  if(!voice)return;
+  if(!voice||window.__A4_JARVIS_DISABLED__===true||window.A4PRINT_FEATURES?.jarvis!==true)return;
 
   const VOICE_KEY='a4_kassa_voice_enabled_v3';
   const API=String(cfg.apiBaseUrl||'').replace(/\/$/,'');
@@ -40,7 +40,9 @@
   function canSpeak(key,cooldown=30000){
     const now=Date.now(),last=Number(spoken.get(key)||0);
     if(now-last<cooldown)return false;
-    spoken.set(key,now);
+    spoken.delete(key);spoken.set(key,now);
+    for(const [id,at] of spoken){if(now-at>86400000)spoken.delete(id);}
+    while(spoken.size>1000)spoken.delete(spoken.keys().next().value);
     return true;
   }
   function say(text,{key=text,cooldown=30000,interrupt=false,priority='normal'}={}){
@@ -158,8 +160,10 @@
     checkNetwork({silentInitial:true});
   }
 
+  let queueCheckInFlight=false;
   async function checkQueue(){
-    if(!DB?.getAll)return;
+    if(queueCheckInFlight||!DB?.getAll||window.__A4_JARVIS_DISABLED__===true)return;
+    queueCheckInFlight=true;
     try{
       const rows=await DB.getAll('queue');
       const failed=(rows||[]).filter(row=>String(row?.last_error||'').trim());
@@ -177,14 +181,15 @@
         queueHadProblem=false;
         say('Синхронизация восстановлена. Очередь чеков успешно отправлена.',{key:'queue-restored',cooldown:30000,priority:'normal'});
       }
-    }catch{}
+    }catch{}finally{queueCheckInFlight=false}
   }
 
   function watchQueue(){
     window.addEventListener('a4:kassa-queue-recovered',()=>setTimeout(checkQueue,250));
     window.addEventListener('focus',()=>setTimeout(checkQueue,300));
     clearInterval(queueTimer);
-    queueTimer=setInterval(()=>{if(!document.hidden)checkQueue()},7000);
+    queueTimer=setInterval(()=>{if(!document.hidden)checkQueue()},60000);
+    window.addEventListener('a4:kassa-queue-pending',()=>setTimeout(checkQueue,300));
     setTimeout(checkQueue,1200);
   }
 

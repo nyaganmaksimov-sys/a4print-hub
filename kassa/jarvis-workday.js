@@ -7,6 +7,7 @@
   const createClient=window.supabase?.createClient;
   const voice=window.A4VoiceEngine;
   const DB=window.A4KassaDB;
+  if(window.__A4_JARVIS_DISABLED__===true||window.A4PRINT_FEATURES?.jarvis!==true)return;
   if(!createClient||!voice){console.warn('A4PRINT KASSA: Jarvis voice dependencies unavailable');return}
 
   const client=createClient(cfg.supabaseUrl,cfg.supabasePublishableKey,{global:{fetch:window.A4SupabaseFetch||fetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
