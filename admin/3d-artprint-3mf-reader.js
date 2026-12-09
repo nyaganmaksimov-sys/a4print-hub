@@ -1,6 +1,7 @@
 // Read slicer-generated .gcode.3mf ZIP container locally; never upload the toolpath.
 const decoder=new TextDecoder('utf-8');
 export async function unpackGcode3mf(file){
+ if(file.size>120*1024*1024)throw Error('Недопустимый размер G-code 3MF');
  const bytes=new Uint8Array(await file.arrayBuffer());
  if(bytes.length<22||bytes.length>120*1024*1024)throw Error('Недопустимый размер G-code 3MF');
  const view=new DataView(bytes.buffer),u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true);
@@ -30,10 +31,13 @@ export async function unpackGcode3mf(file){
  const start=offset+30+u16(offset+26)+u16(offset+28);
  if(start+compressed>max)throw Error('Неполные данные G-code');
  const payload=bytes.subarray(start,start+compressed);
- if(method===0)return decoder.decode(payload);
+ if(method===0){if(payload.byteLength!==size)throw Error('Размер G-code не совпал');return decoder.decode(payload)}
  if(method!==8)throw Error('Неподдерживаемое сжатие 3MF');
  if(typeof DecompressionStream==='undefined')throw Error('Браузер не поддерживает распаковку 3MF. Экспортируйте обычный G-code.');
- const decompressed=await new Response(new Blob([payload]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
- if(decompressed.byteLength!==size)throw Error('Размер G-code после распаковки не совпал');
- return decoder.decode(decompressed);
+ const reader=new Blob([payload]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+ let total=0;const chunks=[];const streamDecoder=new TextDecoder('utf-8');
+ try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>size||total>60*1024*1024)throw Error('Превышен допустимый размер G-code');chunks.push(streamDecoder.decode(value,{stream:true}));}}
+ catch(error){await reader.cancel().catch(()=>{});throw error}finally{reader.releaseLock()}
+ if(total!==size)throw Error('Размер G-code после распаковки не совпал');
+ chunks.push(streamDecoder.decode());return chunks.join('');
 }
