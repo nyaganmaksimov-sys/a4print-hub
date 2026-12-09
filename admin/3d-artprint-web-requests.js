@@ -1,16 +1,16 @@
 import {supabase} from './guard.js?v=20260905-netfix1';
 const $=id=>document.getElementById(id);
 const root=$('webRequestsList'),status=$('webRequestsStatus'),filter=$('webRequestsFilter');
-const endpoint='https://a4print-hub-api.onrender.com/api/v1/artprint/manager/requests';
+const endpoint=()=>{const base=String(window.A4PRINT_CONFIG?.apiBaseUrl||'').trim();if(!base)throw Error('Не настроен адрес API.');const url=new URL(base);if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1'].includes(url.hostname)))throw Error('Некорректный адрес API.');if(url.username||url.password||url.search||url.hash||url.pathname!=='/')throw Error('Некорректный адрес API.');return url.origin+'/api/v1/artprint/manager/requests'};
 const names={new:'Новая',review:'На рассмотрении',quoted:'Цена согласовывается',confirmed:'Подтверждена',rejected:'Отклонена'};
 const services={print:'3D-печать FDM',resin:'Фотополимерная печать',cnc:'ЧПУ-фрезеровка',scan:'3D-сканирование',cad:'3D-моделирование',air:'Аэрография',canvas:'Художественная мастерская',souvenir:'Сувениры',other:'Другая задача'};
 const transitions={new:['review','rejected'],review:['quoted','rejected'],quoted:['review','confirmed','rejected'],confirmed:[],rejected:[]};
-let page=1,busy=false;
+let page=1,busy=false,refreshPending=false;
 function node(tag,text){const el=document.createElement(tag);if(text!=null)el.textContent=String(text);return el}
 async function api(path='',options={}){
  const {data,error}=await supabase.auth.getSession();
  if(error||!data?.session?.access_token)throw new Error('Войдите в кабинет повторно.');
- const response=await fetch(endpoint+path,{...options,headers:{Authorization:'Bearer '+data.session.access_token,...(options.body?{'Content-Type':'application/json'}:{})},cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(25000)});
+ const response=await fetch(endpoint()+path,{...options,headers:{Authorization:'Bearer '+data.session.access_token,...(options.body?{'Content-Type':'application/json'}:{})},cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(25000)});
  if(response.status===403)throw new Error('Раздел доступен администраторам 3D-ARTPRINT.');
  if(response.status===401)throw new Error('Сессия истекла. Войдите повторно.');
  if(response.status===409)throw new Error('Заявка уже изменена. Обновите список.');
@@ -35,9 +35,9 @@ function card(r){
  return a;
 }
 async function load(){
- if(busy)return;busy=true;status.textContent='Загрузка…';$('webRequestsReload').disabled=true;filter.disabled=true;$('webRequestsPrev').disabled=true;$('webRequestsNext').disabled=true;
- try{const data=await api('?status='+encodeURIComponent(filter.value)+'&page='+page);root.replaceChildren();for(const r of data.rows||[])root.append(card(r));if(!data.rows?.length)root.append(node('p','Заявок пока нет.'));$('webRequestsCount').textContent='Всего: '+data.total;status.textContent='Данные обновлены';$('webRequestsPrev').disabled=page===1;$('webRequestsNext').disabled=page*25>=data.total}
+ if(busy){refreshPending=true;return;}busy=true;status.textContent='Загрузка…';$('webRequestsReload').disabled=true;filter.disabled=true;$('webRequestsPrev').disabled=true;$('webRequestsNext').disabled=true;
+ try{let data=await api('?status='+encodeURIComponent(filter.value)+'&page='+page);const lastPage=Math.max(1,Math.ceil(Number(data.total||0)/25));if(page>lastPage){page=lastPage;data=await api('?status='+encodeURIComponent(filter.value)+'&page='+page)}root.replaceChildren();for(const r of data.rows||[])root.append(card(r));if(!data.rows?.length)root.append(node('p','Заявок пока нет.'));$('webRequestsCount').textContent='Всего: '+data.total;status.textContent='Данные обновлены';$('webRequestsPrev').disabled=page===1;$('webRequestsNext').disabled=page*25>=data.total}
  catch(e){root.replaceChildren();$('webRequestsCount').textContent='';status.textContent=e.message}
- finally{busy=false;$('webRequestsReload').disabled=false;filter.disabled=false}
+ finally{busy=false;$('webRequestsReload').disabled=false;filter.disabled=false;if(refreshPending){refreshPending=false;queueMicrotask(load)}}
 }
 $('webRequestsReload').onclick=load;filter.onchange=()=>{page=1;load()};$('webRequestsPrev').onclick=()=>{if(page>1){page--;load()}};$('webRequestsNext').onclick=()=>{page++;load()};load();
