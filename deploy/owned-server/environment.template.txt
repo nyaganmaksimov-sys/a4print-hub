@@ -1,0 +1,9 @@
+# ONLY isolated test Supabase, never production cloud credentials.
+SUPABASE_URL=
+SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+CORS_ORIGIN=http://127.0.0.1:18081
+# External financial integrations deliberately disabled in stage 1.
+MOYSKLAD_TOKEN=
+JARVIS_ENABLED=false
+ARTPRINT_WEB_INTAKE_ENABLED=false
