@@ -794,12 +794,12 @@
         if(Number(current.next_sync_at)>Date.now())continue;
         try{
           if(current.stage==='queued'){
-            const d=await api('/api/v1/pos/sale',{method:'POST',body:JSON.stringify({items:current.items,payment_method:current.payment_method,customer_id:current.customer_id,operator_id:current.operator_id,client_operation_id:current.id})});
+            const d=await api('/api/v1/pos/sale',{method:'POST',body:JSON.stringify({items:current.items,payment_method:current.payment_method,customer_id:current.customer_id,operator_id:current.operator_id,client_operation_id:current.id,order_id:current.order_id||null})});
             current={...current,stage:'backend_done',backend_result:d,tries:Number(current.tries||0)+1,last_error:null,reconciliation_required:false,next_sync_at:null};await DB.put('queue',current);
           }
           if(current.stage==='backend_done'){
             const d=current.backend_result||{};
-            await api('/api/v1/pos/sale/record',{method:'POST',body:JSON.stringify({rpc:'record_pos_sale',p_moysklad_sale_id:d.moysklad?.id,p_moysklad_sale_name:d.moysklad?.name||null,p_moysklad_shift_id:current.shift?.id||null,p_operator_id:current.operator_id||null,p_customer_id:current.customer_id||null,p_cash_account_id:current.cash_account_id||null,p_payment_method:current.payment_method,p_total:Number(d.sum??current.total),p_items:current.items})});
+            await api('/api/v1/pos/sale/record',{method:'POST',body:JSON.stringify({rpc:current.order_id?'record_pos_sale_v2':'record_pos_sale',...(current.order_id?{p_order_id:current.order_id}:{}),p_moysklad_sale_id:d.moysklad?.id,p_moysklad_sale_name:d.moysklad?.name||null,p_moysklad_shift_id:current.shift?.id||null,p_operator_id:current.operator_id||null,p_customer_id:current.customer_id||null,p_cash_account_id:current.cash_account_id||null,p_payment_method:current.payment_method,p_total:Number(d.sum??current.total),p_items:current.items})});
             await DB.put('receipts',{...current,id:current.id,stage:'done',synced_at:nowIso(),backend_result:d});await DB.del('queue',current.id);await DB.trimReceipts(100);
           }
         }catch(e){current.tries=Number(current.tries||0)+1;current.reconciliation_required=Boolean(current.reconciliation_required)||e?.code==='SALE_RECONCILIATION_REQUIRED';current.next_sync_at=Date.now()+(current.reconciliation_required?300000:Math.min(120000,15000*2**Math.min(current.tries-1,3)));current.last_error=current.reconciliation_required?'Требуется сверка с МойСклад. Не создавайте повторную продажу.':friendly(e);await DB.put('queue',current);if(/AUTH_REQUIRED|INVALID_SESSION|401/i.test(String(e?.message||'')))break}
@@ -807,7 +807,13 @@
     }finally{state.syncing=false;await refreshQueue()}
   }
 
-  async function health(){
+  let healthInFlight=null;
+  function health(){
+    if(healthInFlight)return healthInFlight;
+    healthInFlight=probeHealth().finally(()=>{healthInFlight=null});
+    return healthInFlight;
+  }
+  async function probeHealth(){
     const wasOnline=state.backendOnline;
     const probeStarted=Date.now();
     const controller=new AbortController();const t=setTimeout(()=>controller.abort(),10000);
@@ -846,7 +852,11 @@
     $('openOldPos').onclick=()=>location.href='../pos/';
     window.addEventListener('online',()=>health());window.addEventListener('offline',()=>{health().catch(()=>{})});
     window.addEventListener('keydown',e=>{if(e.key==='F2'){e.preventDefault();$('search').focus();$('search').select()}if(e.key==='F4'){e.preventDefault();openDiscountEditor()}if(e.key==='F8'){e.preventDefault();if(!$('payButton').disabled)queueSale()}if(e.key==='Escape'){closeHeld();closeAdjustModal();closeQueue();$('customerPanel').hidden=true}});
-    if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(console.warn),{once:true});
+    if('serviceWorker'in navigator){
+      const register=()=>navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(console.warn);
+      if(document.readyState==='complete')register();
+      else window.addEventListener('load',register,{once:true});
+    }
   }
 
   async function startApp(){
