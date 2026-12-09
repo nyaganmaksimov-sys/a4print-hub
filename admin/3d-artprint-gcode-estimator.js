@@ -45,9 +45,9 @@ export async function setupGcodeCalculator(form,supabase){
  <label>G-code из OrcaSlicer (.gcode, .gcode.3mf, до 50 МБ)<input type="file" name="gcode" accept=".gcode,.gco,.gc,.3mf" /></label>
  <div class="order-entry-grid"><label>Принтер 3D-ARTPRINT<select name="gcodePrinter"><option value="">Ручной тариф</option></select></label><label>Тариф принтера <small data-printer-tariff>Выберите станок</small></label>
  <label>Расход филамента, г<input name="gcodeGrams" type="number" step="0.01" min="0" placeholder="Из G-code или вручную"></label>
- <label>Время печати, ч<input name="gcodeHours" type="number" step="0.01" min="0" placeholder="Из G-code или вручную"></label>
+ <label>Время печати, ч<input name="gcodeHours" type="number" step="0.01" min="0" placeholder="Из G-code или вручную"></label><label>Изделий в этом расчёте G-code<input name="gcodeUnits" type="number" step="1" min="1" value="1"></label>
  <label>Стоимость филамента, ₽/кг<input name="gcodeKg" type="number" step="1" min="0" value="1500"></label>
- <label>Стоимость станка, ₽/ч<input name="gcodeHourly" type="number" step="1" min="0" value="0"></label>
+ <label>Стоимость станка, ₽/ч<input name="gcodeHourly" type="number" step="0.01" min="0" placeholder="Укажите тариф"></label>
  <label>Подготовка / обработка, ₽<input name="gcodeLabor" type="number" step="1" min="0" value="150"></label>
  <label>Наценка, %<input name="gcodeMarkup" type="number" step="1" min="0" value="70"></label><label>Доля владельца принтера, % от цены заказа<input name="gcodeRent" type="number" step="1" min="15" max="30" value="15"></label><div><button type="button" data-save-rent disabled>Сохранить процент принтера</button><small data-rent-status>Выберите принтер, чтобы сохранить его ставку.</small></div>
  </div>
@@ -63,16 +63,23 @@ export async function setupGcodeCalculator(form,supabase){
   if(parsing)return;
   const grams=Number(get('gcodeGrams').value),hours=Number(get('gcodeHours').value),kg=Number(get('gcodeKg').value),hourly=Number(get('gcodeHourly').value),labor=Number(get('gcodeLabor').value),markup=Number(get('gcodeMarkup').value),rent=Number(get('gcodeRent').value);
   if(!get('gcodeGrams').value||!get('gcodeHours').value){info.textContent='Укажите расход и время печати — из файла либо вручную.';return}
+  if(['gcodeKg','gcodeHourly','gcodeLabor','gcodeMarkup','gcodeRent'].some(name=>get(name).value.trim()==='')){info.textContent='Заполните все расходы и ставки. Нулевые расходы укажите явно.';return}
+  const units=Number(get('gcodeUnits').value);
+  if(!Number.isSafeInteger(units)||units<1){info.textContent='Укажите целое количество изделий в расчёте G-code.';return}
   if(![grams,hours,kg,hourly,labor,markup,rent].every(Number.isFinite)||grams<=0||hours<=0||kg<0||hourly<0||labor<0||(markup<0||rent<15||rent>30)){info.textContent='Проверьте значения расхода, времени и цены.';return}
   const cost=grams/1000*kg+hours*hourly+labor,price=Math.round(cost*(1+markup/100)/(1-rent/100)*100)/100;
   const ownerShare=Math.round(price*rent)/100,remaining=Math.round((price-ownerShare-cost)*100)/100;
   if(!Number.isFinite(price)||price>1e9){info.textContent='Параметры расчёта превышают лимит.';return}
   info.textContent='Материал: '+(meta.material||'не указан')+' · Расход: '+grams.toLocaleString('ru-RU')+' г · Время: '+hours.toLocaleString('ru-RU')+' ч · Себестоимость: '+cost.toFixed(2)+' ₽ · Аренда владельцу ('+rent+'%): '+ownerShare.toFixed(2)+' ₽ · Остаток после расходов: '+remaining.toFixed(2)+' ₽ · Цена заказа: '+price.toFixed(2)+' ₽';
+  const unitPrice=Math.ceil(price*100/units)/100;
+  info.textContent+=' · Изделий в расчёте: '+units+' · Цена за единицу: '+unitPrice.toFixed(2)+' ₽';
   apply.disabled=false;
   apply.onclick=()=>{
-   form.querySelector('[name="price"]').value=price.toFixed(2);
+   const orderQty=Number(form.querySelector('[name="qty"]').value);
+   if(!Number.isSafeInteger(orderQty)||orderQty<1||orderQty%units!==0){info.textContent='Количество в заказе должно быть кратно числу изделий в расчёте. Для неполной партии выполните отдельный расчёт.';return}
+   form.querySelector('[name="price"]').value=unitPrice.toFixed(2);
    const comment=form.querySelector('[name="comment"]');
-   const note='G-code: '+(filename||'параметры вручную')+'; расход: '+grams+' г; время: '+hours+' ч; материал: '+(meta.material||'уточняется')+'; доля владельца: '+rent+'% ('+ownerShare.toFixed(2)+' ₽); расчёт по данным слайсинга.';
+   const note='G-code: '+(filename||'параметры вручную')+'; расход: '+grams+' г; время: '+hours+' ч; материал: '+(meta.material||'уточняется')+'; изделий в расчёте: '+units+'; цена за единицу: '+unitPrice.toFixed(2)+' ₽; доля владельца: '+rent+'% ('+ownerShare.toFixed(2)+' ₽); расчёт по данным слайсинга.';
    const previous=comment.value.split('\n').filter(line=>!line.startsWith('G-code: '));
    comment.value=[...previous.filter(Boolean),note].join('\n');
    form.querySelector('[name="price"]').dispatchEvent(new Event('input',{bubbles:true}));
@@ -98,7 +105,7 @@ export async function setupGcodeCalculator(form,supabase){
   printer.addEventListener('change',()=>{
    const asset=assetMap.get(printer.value);
    saveRent.disabled=!asset;
-   if(!asset){rentStatus.textContent='Выберите принтер, чтобы сохранить его ставку.';tariff.textContent='Укажите эксплуатационные расходы вручную';recalc();return}
+   if(!asset){get('gcodeHourly').value='';get('gcodeRent').value='15';rentStatus.textContent='Выберите принтер, чтобы сохранить его ставку.';tariff.textContent='Укажите эксплуатационные расходы вручную';recalc();return}
    const savedRent=readRent(asset.id);
    get('gcodeRent').value=String(savedRent??15);
    rentStatus.textContent=savedRent===null?'У этого принтера нет сохранённой ставки — временно 15%.':'Ставка '+savedRent+'% загружена из этого браузера.';
@@ -107,7 +114,7 @@ export async function setupGcodeCalculator(form,supabase){
    try{preset=JSON.parse(localStorage.getItem(key)||'null')}catch{}
    const running=Number(preset?.calcRunning);
    if(!preset||!Number.isFinite(running)||running<0){
-     get('gcodeHourly').value='0';tariff.textContent='У станка нет эксплуатационного тарифа. Укажите ₽/ч вручную; арендная доля считается отдельно.';recalc();return
+     get('gcodeHourly').value='';tariff.textContent='У станка нет эксплуатационного тарифа. Укажите ₽/ч вручную; арендная доля считается отдельно.';recalc();return
    }
    // Rented machines: acquisition value belongs to owner and is not our depreciation.
    const rate=Math.round(running*100)/100;
@@ -121,7 +128,7 @@ export async function setupGcodeCalculator(form,supabase){
  get('gcode').addEventListener('change',async e=>{
   const generation=++fileGeneration;
   const file=e.target.files?.[0];apply.disabled=true;parsing=false;filename='';meta={};
-  get('gcodeGrams').value='';get('gcodeHours').value='';
+  get('gcodeGrams').value='';get('gcodeHours').value='';get('gcodeUnits').value='1';
   if(!file){recalc();return}
   if(!/\.(gcode|gco|gc|gcode\.3mf)$/i.test(file.name)||file.size>50*1024*1024){info.textContent='Нужен G-code до 50 МБ';return}
   parsing=true;info.textContent='Анализ G-code…';
