@@ -372,9 +372,12 @@ app.get('/api/v1/mobile/bootstrap', async (req, res, next) => {
     if (!profile) return res.status(403).json({ success: false, error: 'STAFF_PROFILE_NOT_FOUND', message: 'Профиль сотрудника не найден.' });
     if (profile.is_active === false) return res.status(403).json({ success: false, error: 'STAFF_DISABLED', message: 'Учётная запись сотрудника отключена.' });
 
+    // Use the caller's JWT and database RLS rather than service-role access for orders.
+    if(!publishableKey)return res.status(503).json({success:false,error:'AUTH_NOT_CONFIGURED'});
+    const scopedClient=createClient(supabaseUrl,publishableKey,{global:{headers:{Authorization:'Bearer '+auth.token}},auth:{autoRefreshToken:false,persistSession:false}});
     const [{ data: roleRows, error: rolesError }, { data: orders, error: ordersError }] = await Promise.all([
       service.from('user_roles').select('roles(name)').eq('user_id', profile.id),
-      service.from('orders')
+      scopedClient.from('orders')
         .select('id,order_number,status,total,model_name,source,business_unit,created_at,customers(full_name,company_name)')
         .order('created_at', { ascending: false })
         .limit(100)
@@ -456,7 +459,7 @@ process.on('SIGINT', () => child.kill('SIGINT'));
 app.use(async (req, res, next) => {
   const posCashTrace = /^\/api\/v1\/pos\/cash(?:out|in|\-balance)(?:\?|$)/.test(req.originalUrl);
   try {
-    if (posCashTrace) console.log('[MOBILE_PROXY_POS_CASH]', JSON.stringify({ step: 'forward_start', method: req.method, url: req.originalUrl, hasAuth: Boolean(req.headers.authorization), body: req.body || null }));
+    if (posCashTrace) console.log('[MOBILE_PROXY_POS_CASH]', JSON.stringify({ step: 'forward_start', method: req.method, path: req.path, hasAuth: Boolean(req.headers.authorization) }));
     const url = `http://127.0.0.1:${internalPort}${req.originalUrl}`;
     const headers = { ...req.headers };
     delete headers.host;
@@ -468,7 +471,7 @@ app.use(async (req, res, next) => {
       headers,
       body: hasBody && req.body != null ? JSON.stringify(req.body) : undefined
     });
-    if (posCashTrace) console.log('[MOBILE_PROXY_POS_CASH]', JSON.stringify({ step: 'forward_response', method, url: req.originalUrl, status: response.status }));
+    if (posCashTrace) console.log('[MOBILE_PROXY_POS_CASH]', JSON.stringify({ step: 'forward_response', method, path: req.path, status: response.status }));
     res.status(response.status);
     response.headers.forEach((value, key) => {
       if (!['content-encoding', 'transfer-encoding', 'content-length', 'connection'].includes(key.toLowerCase())) res.setHeader(key, value);
@@ -476,7 +479,7 @@ app.use(async (req, res, next) => {
     const body = Buffer.from(await response.arrayBuffer());
     res.send(body);
   } catch (e) {
-    if (posCashTrace) console.error('[MOBILE_PROXY_POS_CASH_ERROR]', JSON.stringify({ method: req.method, url: req.originalUrl, message: String(e?.message || e), name: e?.name || null, cause: e?.cause ? String(e.cause?.message || e.cause) : null, stack: e?.stack || null }));
+    if (posCashTrace) console.error('[MOBILE_PROXY_POS_CASH_ERROR]', JSON.stringify({ method: req.method, path: req.path, name: e?.name || null }));
     next(e);
   }
 });
