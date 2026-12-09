@@ -48,7 +48,7 @@ async function machines(jobs){
  const {data:org,error:orgError}=await supabase.from('organizations').select('id').eq('code','3DARTPRINT').maybeSingle();
  if(orgError||!org?.id){root.textContent='Не удалось определить организацию 3D-ARTPRINT. Проверьте права организации в HUB.';refreshCalcEquipment([]);document.dispatchEvent(new CustomEvent('a4:3d-equipment-error',{detail:{message:'Организация 3D-ARTPRINT недоступна'}}));return;}
  const assetsResult=await supabase.from('equipment_assets').select('id,name,inventory_number,status,category,brand,model,next_service_date,purchase_price').eq('organization_id',org.id).order('name');
- if(assetsResult.error){root.textContent='Нет доступа к оборудованию организации: '+errorText(assetsResult.error);document.dispatchEvent(new CustomEvent('a4:3d-equipment-error',{detail:{message:'Нет доступа к оборудованию 3D-ARTPRINT'}}));return;}
+ if(assetsResult.error){refreshCalcEquipment([]);root.textContent='Нет доступа к оборудованию организации: '+errorText(assetsResult.error);document.dispatchEvent(new CustomEvent('a4:3d-equipment-error',{detail:{message:'Нет доступа к оборудованию 3D-ARTPRINT'}}));return;}
  const assets=assetsResult.data||[];
  const ids=assets.map(a=>a.id);
  const economicsResult=ids.length?await supabase.from('equipment_economics_daily').select('equipment_id,metric_date,machine_minutes,operation_revenue,production_cost,service_cost,net_margin_after_service').in('equipment_id',ids).gte('metric_date',new Date(Date.now()-30*86400000).toISOString().slice(0,10)):{data:[],error:null};
@@ -111,7 +111,7 @@ function refreshCalcEquipment(assets){
  for(const a of assets)select.add(new Option((a.inventory_number||'—')+' · '+(a.name||a.model||'Станок'),a.id));
  if(assets.some(a=>a.id===current))select.value=current;
  const map=new Map(assets.map(a=>[a.id,a]));
- if(select.value)loadMachinePreset();
+ if(select.value){const item=map.get(select.value);$('calcPurchase').value=String(Math.max(0,Number(item?.purchase_price)||0));loadMachinePreset();calculate();}
  select.onchange=()=>{
   const item=map.get(select.value);
   if(item&&item.purchase_price!=null)$('calcPurchase').value=String(Math.max(0,Number(item.purchase_price)||0));
