@@ -1,4 +1,4 @@
-import {setupGcodeCalculator} from './3d-artprint-gcode-estimator.js?v=1';
+import {setupGcodeCalculator} from './3d-artprint-gcode-estimator.js?v=2';
 import {setupSTLCalculator} from './3d-artprint-stl-estimator.js?v=1';
 // Native, organization-scoped 3D-ARTPRINT order entry.
 // Uses the existing audited RPC, with no direct table mutations or database changes.
