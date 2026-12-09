@@ -39,7 +39,8 @@ function updateRuntimeClocks(){
   el.title=remaining<=0?'Плановое время истекло; печать может продолжаться':'Прогноз по G-code за вычетом учтённых интервалов работы';
  });
 }
-setInterval(updateRuntimeClocks,1000);
+setInterval(()=>{if(!document.hidden)updateRuntimeClocks()},1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateRuntimeClocks()});
 const stageLabel={NEW:'Новое',QUEUED:'В очереди',IN_PROGRESS:'Печать',PAUSED:'Пауза',DONE:'Готово',CANCELLED:'Отменено'};
 function addJobLine(parent,job){
  const link=document.createElement('a');link.className='fleet-job';link.href='./3d-artprint-workspace.html?section=production';
@@ -71,13 +72,13 @@ function render(){
   const label=document.createElement('label');label.textContent='Привязать к оборудованию HUB';
   const select=document.createElement('select');select.setAttribute('aria-label','Оборудование для '+device.name);
   select.add(new Option(orgId?'Не привязано':'Загрузка реестра…',''));
-  for(const a of assets)select.add(new Option((a.inventory_number||'Без номера')+' · '+(a.name||a.model||'Станок'),a.id));
-  const mapped=assets.find(a=>a.id===saved[device.key]&&a.inventory_number===device.inventory)||assets.find(a=>a.inventory_number===device.inventory&&a.name===device.name);
+  for(const a of assets.filter(a=>a.inventory_number===device.inventory&&a.name===device.name))select.add(new Option((a.inventory_number||'Без номера')+' · '+(a.name||a.model||'Станок'),a.id));
+  const mapped=assets.find(a=>a.inventory_number===device.inventory&&a.name===device.name);
   if(mapped)select.value=mapped.id;
   else if(saved[device.key]){const warning=document.createElement('small');warning.textContent='Прежняя привязка не найдена или недоступна';card.append(warning)}
-  select.disabled=!orgId;
+  select.disabled=true; // Confirmed physical inventory mapping; do not allow arbitrary cross-printer aliases.
   const status=document.createElement('small');status.className='fleet-status';
-  status.textContent=mapped?'Связано с реестром этого кабинета':'Требуется сопоставление';
+  status.textContent=mapped?'Связано по инвентарному номеру':'Проверьте инвентарный номер в реестре оборудования';
   select.addEventListener('change',()=>{
     const next=readMap();
     if(select.value&&Object.entries(next).some(([key,val])=>key!==device.key&&val===select.value)){
@@ -182,6 +183,7 @@ document.addEventListener('a4:3d-equipment-loaded',event=>{
  assets=detail.assets.filter(a=>a&&typeof a.id==='string');
  render();
 });
+document.addEventListener('a4:3d-equipment-error',()=>{orgId='';assets=[];render()});
 document.addEventListener('a4:3d-production-jobs-loaded',event=>{
  const incoming=event.detail?.jobs;
  if(!Array.isArray(incoming))return;
