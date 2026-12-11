@@ -37,10 +37,9 @@ def transform(s, module, host, key):
     s, count = re.subn(pattern, lambda _:config, s, count=1)
     if count != 1: raise ValueError('Configuration anchor missing')
     if module == 'admin':
-        a = "const origins=['https://api.a4print-hub.ru',String(cfg.apiBaseUrl||'').replace(/\\/$/,''),'https://a4print-hub-api.onrender.com'].filter((v,i,a)=>v&&a.indexOf(v)===i);"
-        s = once(s,a,"const origins=[String(cfg.apiBaseUrl||'').replace(/\\/$/,'')];")
-        # Same-origin gateway routes both API and Supabase. Bypass legacy proxy fallbacks entirely.
-        s = once(s,"if(!x.apiOrigin)return nativeFetch(x.req);","if(!x.apiOrigin)throw new Error('STAGING_ORIGIN_BLOCKED');\n    return nativeFetch(x.req);")
+        start=s.index('(function installA4ApiRouting(){')
+        end=s.index('window.A4SupabaseFetch = async function',start)
+        s=s[:start]+s[end:]
         start=s.index('window.A4SupabaseFetch = async function')
         end=s.index('(function loadHubUi()',start)
         s=s[:start]+"window.A4SupabaseFetch = (input,init) => fetch(input,init);\n\n"+s[end:]
@@ -60,6 +59,17 @@ def transform(s, module, host, key):
   return fetch(request);
 };
 \n"""+s[end:]
+    guard = """(function(){
+  const original=window.fetch.bind(window);
+  window.fetch=function(input,init){
+    let req;
+    try{req=new Request(input,init)}catch(error){return Promise.reject(error)}
+    if(new URL(req.url).origin!==location.origin)return Promise.reject(new Error('STAGING_ORIGIN_BLOCKED'));
+    return original(req,{redirect:'error'});
+  };
+})();
+"""
+    s=guard+s
     # Prevent any remaining known cloud routes in generated config.
     if re.search(r'(?:supabase\.co|onrender\.com|api\.a4print-hub\.ru)',s):
         raise ValueError('Cloud endpoint remains in generated config')
