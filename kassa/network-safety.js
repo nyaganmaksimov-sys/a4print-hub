@@ -21,7 +21,14 @@
   const RETURN_WRITE_TIMEOUT=60000;
   const STAGGER_MS=250;
 
-  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  function sleep(ms,signal){
+    return new Promise((resolve,reject)=>{
+      if(signal.aborted)return reject(signal.reason);
+      const stop=()=>{clearTimeout(timer);reject(signal.reason)};
+      const timer=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve()},ms);
+      signal.addEventListener('abort',stop,{once:true});
+    });
+  }
 
   function parse(input,init={}){
     try{
@@ -49,12 +56,13 @@
     return /\/api\/v1\/pos\/invoices\/[0-9a-f-]+\/confirm-payment\/?$/.test(url.pathname)?INVOICE_PAYMENT_TIMEOUT:/\/api\/v1\/pos\/shift\/close\/?$/.test(url.pathname)?SHIFT_CLOSE_TIMEOUT:/\/api\/v1\/pos\/returns\/?$/.test(url.pathname)?RETURN_WRITE_TIMEOUT:WRITE_TIMEOUT;
   }
 
-  async function one(req,url,base,timeout){
+  async function one(req,url,base,timeout,raceSignal){
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),timeout);
     try{
       const routed=new Request(routedUrl(url,base),req);
-      return await nativeFetch(routed,{signal:controller.signal,cache:'no-store'});
+      const signal=AbortSignal.any([req.signal,controller.signal,...(raceSignal?[raceSignal]:[])]);
+      return await nativeFetch(routed,{signal,cache:'no-store'});
     }finally{clearTimeout(timer)}
   }
 
@@ -72,6 +80,7 @@
     let lastError=null;
     let clientResponse=null;
     for(const base of routes){
+      req.signal.throwIfAborted();
       try{
         const response=await one(req.clone(),url,base,/\/api\/v1\/pos\/invoices\/[0-9a-f-]+\/closing\/pdf\/?$/.test(url.pathname)?INVOICE_PDF_TIMEOUT:/\/api\/v1\/pos\/invoices(?:\/|$)/.test(url.pathname)?INVOICE_READ_TIMEOUT:HEAVY_READ_TIMEOUT);
         if(response.ok){window.A4KassaApiPreferred=base;return response;}
@@ -91,17 +100,20 @@
     if(isHeavyRead(url))return readHeavy(req,url);
     const routes=routeOrder(url);
     return await new Promise((resolve,reject)=>{
+      const raceController=new AbortController();
+      const signal=AbortSignal.any([req.signal,raceController.signal]);
       let pending=routes.length;
       let settled=false;
       let clientResponse=null;
       let lastError=null;
       routes.forEach((base,index)=>{
         (async()=>{
-          if(index)await sleep(STAGGER_MS*index);
           try{
+            if(index)await sleep(STAGGER_MS*index,signal);
+            signal.throwIfAborted();
             const response=await one(req.clone(),url,base,READ_TIMEOUT);
             if(settled)return;
-            if(response.ok){window.A4KassaApiPreferred=base;settled=true;resolve(response);return}
+            if(response.ok){window.A4KassaApiPreferred=base;settled=true;resolve(response);raceController.abort();return}
             if(response.status<500&&!clientResponse)clientResponse=response;
             else lastError=new Error(`HTTP ${response.status}`);
           }catch(error){lastError=error}
@@ -109,7 +121,8 @@
             pending--;
             if(!settled&&pending===0){
               settled=true;
-              if(clientResponse)resolve(clientResponse);
+              if(req.signal.aborted)reject(req.signal.reason);
+              else if(clientResponse)resolve(clientResponse);
               else reject(lastError||new Error('API_UNREACHABLE'));
             }
           }
@@ -144,9 +157,11 @@
     let clientResponse=null;
 
     for(let i=0;i<routes.length;i++){
+      req.signal.throwIfAborted();
       try{
         const response=await one(req.clone(),url,routes[i],timeout);
         if(response.ok){window.A4KassaApiPreferred=routes[i];return response;}
+        if(response.status===429)return response;
         if(response.status<500){
           clientResponse=clientResponse||response;
           if(isPinLogin(url)&&response.status===401){
